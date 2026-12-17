@@ -1,0 +1,134 @@
+{
+  "statuskode": 0,
+  "statustekst": null,
+  "uuid": "931d5d4b-128e-42d6-9e7e-feb3ab9a7568",
+  "adresse": "Østre Pennehavevej 21, 2960 Rungsted Kyst",
+  "ejendomstype": "Parcel",
+  "matrikler": [
+    {
+      "matrikelnummer": "10eo",
+      "landsejerlavkode": "130753",
+      "landsejerlavnavn": "Vallerød By, Rungsted"
+    }
+  ],
+  "vurdering": {
+    "ejendomsnummer": "58493",
+    "ejendomsvaerdi": 5328000,
+    "grundvaerdi": 4316000,
+    "vurderingsdato": "2020-01-01",
+    "kommune": "Hørsholm Kommune"
+  },
+  "ejere": [
+    {
+      "navn": "Boet efter Karen Johanne Worm",
+      "andel": "1/1"
+    }
+  ],
+  "haeftelser": [
+    {
+      "alias": "08.04.1976-10318-14",
+      "version": "1",
+      "prioritet": "9",
+      "uuid": "acd15076-9fb6-4585-b350-c6f29110a30f",
+      "haeftelsestype": "Ejerpantebrev",
+      "hovedstol": "55.000 DKK",
+      "rente": "",
+      "fastvariabel": "",
+      "kreditorer": [
+        "Boet efter Karen Johanne Worm"
+      ]
+    },
+    {
+      "alias": "13.12.1982-28618-14",
+      "version": "1",
+      "prioritet": "10",
+      "uuid": "29077d05-44cf-422e-bccf-7ac6de3652bd",
+      "haeftelsestype": "Ejerpantebrev",
+      "hovedstol": "250.000 DKK",
+      "rente": "",
+      "fastvariabel": "",
+      "kreditorer": [
+        "Boet efter Karen Johanne Worm"
+      ]
+    },
+    {
+      "alias": "05.02.2015-1006049457",
+      "version": "1",
+      "prioritet": "11",
+      "uuid": "71ccc8ba-85f5-4ff1-9ee5-beaae142db9e",
+      "haeftelsestype": "Afgiftspantebrev",
+      "hovedstol": "512.000 DKK",
+      "rente": "1.5",
+      "fastvariabel": "fast",
+      "kreditorer": [
+        "REALKREDIT DANMARK A/S"
+      ]
+    }
+  ],
+  "servitutter": [
+    {
+      "alias": "24.07.1896-907285-14",
+      "version": "1",
+      "prioritet": "1",
+      "uuid": "7b81d627-a87d-4e8e-a9f0-f6962f48f73f",
+      "tekst": "Dok om bebyggelse, benyttelse mv",
+      "servituttype": "Servitut"
+    },
+    {
+      "alias": "02.12.1898-907286-14",
+      "version": "1",
+      "prioritet": "2",
+      "uuid": "b08c89c5-80e4-4bde-8d73-5565dea75312",
+      "tekst": "Dok om bebyggelse, benyttelse mv, Indeholder økonomiske forpligtelser, se akt",
+      "servituttype": "Servitut"
+    },
+    {
+      "alias": "14.04.1899-907287-14",
+      "version": "1",
+      "prioritet": "3",
+      "uuid": "30597aaf-77a4-43ff-9e44-b199f63579c7",
+      "tekst": "Dok om årlig vejafgift, Indeholder økonomiske forpligtelser, se akt",
+      "servituttype": "Servitut"
+    },
+    {
+      "alias": "13.10.1956-1090-14",
+      "version": "1",
+      "prioritet": "4",
+      "uuid": "5c2d0987-c297-4921-a5b8-4c90d0b87784",
+      "tekst": "Dok om bebyggelse, benyttelse, grundejerforening, udstykning mv",
+      "servituttype": "Servitut"
+    },
+    {
+      "alias": "20.04.1957-1930-14",
+      "version": "1",
+      "prioritet": "5",
+      "uuid": "546de4bf-d344-428c-95ef-bebcb7409f8a",
+      "tekst": "Dok om vej mv",
+      "servituttype": "Servitut"
+    },
+    {
+      "alias": "10.08.1957-4078-14",
+      "version": "1",
+      "prioritet": "6",
+      "uuid": "79fd6a59-1fb1-44dd-ab92-63644e7c3a8c",
+      "tekst": "Dok om forsynings-/afløbsledninger mv KORREKT AKT 14_U_248",
+      "servituttype": "Servitut"
+    },
+    {
+      "alias": "22.11.1957-5866-14",
+      "version": "1",
+      "prioritet": "7",
+      "uuid": "08542120-2a05-4848-ab86-3a9c28cc2fa6",
+      "tekst": "Dok om forsynings-/afløbsledninger mv",
+      "servituttype": "Servitut"
+    },
+    {
+      "alias": "06.02.1963-989-14",
+      "version": "1",
+      "prioritet": "8",
+      "uuid": "a67a435e-5e8c-475f-a370-966ab85a7889",
+      "tekst": "Byplanvedtægt, Vedr 3IO",
+      "servituttype": "Servitut"
+    }
+  ]
+}
