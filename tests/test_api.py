@@ -256,3 +256,4 @@ def test_openapi_lists_the_public_routes():
     assert "/api/andel/search" in paths
     assert "/api/andel/lookup" in paths
     assert "/api/andel/{share_uuid}" in paths
+    assert "/api/sales" in paths

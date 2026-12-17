@@ -38,6 +38,13 @@ class UpstreamError(TinglysningError):
     status_code = 502
 
 
+class UpstreamTimeout(TinglysningError):
+    """The upstream call did not answer before the client timeout."""
+
+    code = "upstream_timeout"
+    status_code = 504
+
+
 class AltchaError(TinglysningError):
     code = "altcha_error"
     status_code = 502
