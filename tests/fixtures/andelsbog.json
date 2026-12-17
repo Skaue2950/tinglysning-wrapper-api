@@ -1,0 +1,41 @@
+{
+  "statuskode": 0,
+  "statustekst": null,
+  "uuid": "e5d5f85b-3820-4acd-b7e8-c3a96e0f4a74",
+  "adresse": "Vesterbrogade 50, 1. TV, 1620 København V",
+  "kommuneVej": {
+    "kommuneKode": "0101",
+    "vejKode": "8204"
+  },
+  "haeftelser": [
+    {
+      "alias": "07.04.2026-1017615315",
+      "version": "1",
+      "prioritet": "1",
+      "uuid": "d5e29c23-1188-4840-8f7b-7780ac5c7e19",
+      "haeftelsestype": "Ejerpantebrev",
+      "hovedstol": "5.218.000 DKK",
+      "rente": "0",
+      "fastvariabel": "variabel",
+      "kreditorer": [
+        "Ole Høyer",
+        "Tine Nørholt Høyer"
+      ]
+    },
+    {
+      "alias": "07.04.2026-1017615315",
+      "version": "2",
+      "prioritet": "2",
+      "uuid": "4e294008-bfa3-4c71-a2a9-728829edd45c",
+      "haeftelsestype": "Ejerpantebrev",
+      "hovedstol": "550.000 DKK",
+      "rente": "0",
+      "fastvariabel": "variabel",
+      "kreditorer": [
+        "Tine Nørholt Høyer",
+        "Ole Høyer"
+      ]
+    }
+  ],
+  "meddelelser": null
+}
