@@ -1,17 +1,19 @@
 """HTTP API for the public tinglysning.dk property registers.
 
-Run locally with ``uvicorn app.main:app --reload``. Interactive docs are at
-``/docs``.
+Run locally with ``uvicorn app.main:app --reload``. The Danish test page is at
+``/`` and interactive docs are at ``/docs``.
 """
 
 from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 from uuid import UUID
 
 from fastapi import FastAPI, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app import __version__
 from app.client import TinglysningClient
@@ -20,6 +22,7 @@ from app.models import LookupResponse, PropertyRecord, SearchResponse, ShareLook
 from app.service import LookupService
 
 logger = logging.getLogger("tinglysning.api")
+WEB_DIR = Path(__file__).resolve().parent / "static"
 
 DESCRIPTION = """
 Wrapper around the public, unauthenticated tinglysning.dk lookup used by the
@@ -72,8 +75,13 @@ def create_app(client: TinglysningClient | None = None) -> FastAPI:
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.message, "code": exc.code})
 
     @app.get("/", include_in_schema=False)
-    def root() -> dict[str, str]:
-        return {"name": "tinglysning-api", "version": __version__, "docs": "/docs", "health": "/health"}
+    def root() -> FileResponse:
+        """Danish test page. Process status stays on ``/health``."""
+        return FileResponse(
+            WEB_DIR / "index.html",
+            media_type="text/html; charset=utf-8",
+            headers={"Cache-Control": "no-cache"},
+        )
 
     @app.get("/health", tags=["meta"])
     def health() -> dict[str, str]:
@@ -153,6 +161,7 @@ def create_app(client: TinglysningClient | None = None) -> FastAPI:
         """Normalised Andelsboligbog summary for a share UUID."""
         return app.state.service.get_share(str(share_uuid), include_raw=raw)
 
+    app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
     return app
 
 

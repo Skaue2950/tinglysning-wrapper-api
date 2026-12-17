@@ -81,7 +81,9 @@ def test_health_and_root():
         root = client.get("/")
     assert health.status_code == 200
     assert health.json() == {"status": "ok", "upstream": "https://www.tinglysning.dk"}
-    assert root.json()["docs"] == "/docs"
+    assert root.status_code == 200
+    assert root.headers["content-type"].startswith("text/html")
+    assert 'href="/docs"' in root.text
 
 
 def test_search_and_lookup_unique_address():
@@ -250,9 +252,78 @@ def test_openapi_lists_the_public_routes():
     with _client(FakeRegisters()) as client:
         schema = client.get("/openapi.json").json()
     paths = set(schema["paths"])
+    assert "/" not in paths
     assert "/api/search" in paths
     assert "/api/property/{property_uuid}" in paths
     assert "/api/lookup" in paths
     assert "/api/andel/search" in paths
     assert "/api/andel/lookup" in paths
     assert "/api/andel/{share_uuid}" in paths
+
+
+def test_root_serves_the_danish_ui_without_breaking_the_api():
+    registers = FakeRegisters()
+    registers.addresses = [_address("Østre Pennehavevej 21, 2960 Rungsted Kyst", "21")]
+    registers.ejendom_hits = {
+        "statuskode": 0,
+        "items": [{"uuid": PROPERTY_UUID, "adresse": "Østre Pennehavevej 21, 2960 Rungsted Kyst", "bog": "Tingbog"}],
+    }
+    with _client(registers) as client:
+        page = client.get("/")
+        css = client.get("/static/app.css")
+        script = client.get("/static/app.js?v=1")
+        missing = client.get("/static/does-not-exist.css")
+        health = client.get("/health")
+        docs = client.get("/docs")
+        schema = client.get("/openapi.json")
+        search = client.get("/api/search", params={"q": "Østre Pennehavevej 21, 2960 Rungsted Kyst"})
+        lookup = client.get("/api/lookup", params={"q": "Østre Pennehavevej 21, 2960 Rungsted Kyst"})
+
+    assert page.status_code == 200
+    assert page.headers["content-type"].startswith("text/html")
+    html = page.text
+    assert 'lang="da"' in html
+    assert "Tingbog (Ejendom)" in html
+    assert "Andelsboligbog" in html
+    assert "Østre Pennehavevej 21, 2960 Rungsted Kyst" in html
+    assert "Vesterbrogade 50, 1. tv, 1620 København V" in html
+    assert "Inkludér rå svar (?raw=true)" in html
+    assert 'href="/docs"' in html
+    assert "/static/app.css" in html
+    assert "/static/app.js" in html
+
+    assert css.status_code == 200
+    assert "text/css" in css.headers["content-type"]
+    assert "@media" in css.text
+
+    assert script.status_code == 200
+    assert "javascript" in script.headers["content-type"]
+    source = script.text
+    assert "outcome.status === 409" in source
+    assert '"/api/search"' in source
+    assert '"/api/andel/search"' in source
+    assert "/api/property/${uuid}" in source
+    assert "/api/andel/${uuid}" in source
+
+    assert missing.status_code == 404
+    assert health.status_code == 200
+    assert health.json() == {"status": "ok", "upstream": "https://www.tinglysning.dk"}
+    assert docs.status_code == 200
+    assert "text/html" in docs.headers["content-type"]
+
+    paths = set(schema.json()["paths"])
+    assert "/" not in paths
+    assert "/api/lookup" in paths
+    assert "/api/andel/lookup" in paths
+    assert search.status_code == 200
+    assert search.headers["content-type"].startswith("application/json")
+    assert search.json()["results"][0]["uuid"] == PROPERTY_UUID
+    assert lookup.status_code == 200
+    assert lookup.json()["property"]["uuid"] == PROPERTY_UUID
+
+
+def test_vercel_config_ships_the_test_page_with_the_api():
+    config = json.loads((Path(__file__).parents[1] / "vercel.json").read_text())
+    function = config["functions"]["app/main.py"]
+    assert function["maxDuration"] == 120
+    assert "app/static" in function["includeFiles"]

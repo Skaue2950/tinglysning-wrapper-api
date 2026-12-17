@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1d4534">
+  <meta name="description" content="Prøv opslag i Tingbogen og Andelsboligbogen via tinglysning-API'et.">
+  <title>Tinglysning — prøv opslag</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231d4534'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='Georgia,serif' font-size='16' fill='white'%3ET%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/app.css?v=1">
+</head>
+<body>
+  <a class="skip" href="#address">Spring til søgning</a>
+  <div class="wrap">
+    <header class="top">
+      <a class="brand" href="/">
+        <span class="mark" aria-hidden="true">T</span>
+        <span>
+          <span class="brand-name">Tinglysning</span>
+          <span class="brand-sub">Prøveklient</span>
+        </span>
+      </a>
+      <a class="docs-link" href="/docs">Dokumentation</a>
+    </header>
+
+    <main>
+      <div class="intro">
+        <h1>Slå en adresse op</h1>
+        <p class="lede">Søg i Tingbogen eller Andelsboligbogen. Skriver du kun et gadenavn, viser vi de matchende adresser, så du kan åbne den fulde post.</p>
+      </div>
+
+      <noscript class="noscript">
+        <p>Siden kræver JavaScript for at kalde API'et.</p>
+      </noscript>
+
+      <section class="panel" aria-labelledby="search-heading">
+        <h2 id="search-heading" class="sr-only">Søgning</h2>
+        <form id="lookup-form">
+          <fieldset class="segment">
+            <legend class="sr-only">Register</legend>
+            <label class="segment-option">
+              <input type="radio" name="register" value="tingbog" checked>
+              <span>Tingbog (Ejendom)</span>
+            </label>
+            <label class="segment-option">
+              <input type="radio" name="register" value="andel">
+              <span>Andelsboligbog</span>
+            </label>
+          </fieldset>
+
+          <label class="field-label" for="address">Adresse</label>
+          <div class="search-row">
+            <input id="address" name="q" class="address" type="search" maxlength="300" required spellcheck="false" autocapitalize="off" autocomplete="off" enterkeyhint="search" placeholder="F.eks. Østre Pennehavevej 21, 2960 Rungsted Kyst">
+            <button class="submit" type="submit">Slå op</button>
+          </div>
+
+          <label class="check" for="raw">
+            <input id="raw" name="raw" type="checkbox" aria-describedby="raw-hint">
+            <span>Inkludér rå svar (?raw=true)</span>
+          </label>
+          <p class="hint" id="raw-hint">Tilføjes ved næste detaljeopslag. En adresseliste efter HTTP 409 bruger det ikke.</p>
+        </form>
+
+        <p class="examples-label" id="examples-label">Eksempler</p>
+        <div id="examples" role="group" aria-labelledby="examples-label">
+          <button type="button" class="example is-active" data-register="tingbog" data-query="Østre Pennehavevej 21, 2960 Rungsted Kyst">
+            <span class="example-kicker">Tingbog</span>
+            <span class="example-address">Østre Pennehavevej 21, 2960 Rungsted Kyst</span>
+          </button>
+          <button type="button" class="example" data-register="andel" data-query="Vesterbrogade 50, 1. tv, 1620 København V">
+            <span class="example-kicker">Andelsboligbog</span>
+            <span class="example-address">Vesterbrogade 50, 1. tv, 1620 København V</span>
+          </button>
+          <button type="button" class="example is-active" data-register="tingbog" data-query="Østre Pennehavevej">
+            <span class="example-kicker">Tingbog · flere adresser</span>
+            <span class="example-address">Østre Pennehavevej</span>
+          </button>
+        </div>
+      </section>
+
+      <p id="status" class="sr-only" role="status"></p>
+      <div id="results"></div>
+    </main>
+
+    <footer class="footer">
+      <p>Offentlige data fra tinglysning.dk. Prøvesiden viser det normaliserede API-svar.</p>
+      <p><a href="/docs">Åbn API-dokumentationen</a></p>
+    </footer>
+  </div>
+  <script src="/static/app.js?v=1" defer></script>
+</body>
+</html>
