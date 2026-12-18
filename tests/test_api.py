@@ -259,6 +259,7 @@ def test_openapi_lists_the_public_routes():
     assert "/api/andel/search" in paths
     assert "/api/andel/lookup" in paths
     assert "/api/andel/{share_uuid}" in paths
+    assert "/api/sales" in paths
 
 
 def test_root_serves_the_danish_ui_without_breaking_the_api():
@@ -315,6 +316,7 @@ def test_root_serves_the_danish_ui_without_breaking_the_api():
     assert "/" not in paths
     assert "/api/lookup" in paths
     assert "/api/andel/lookup" in paths
+    assert "/api/sales" in paths
     assert search.status_code == 200
     assert search.headers["content-type"].startswith("application/json")
     assert search.json()["results"][0]["uuid"] == PROPERTY_UUID

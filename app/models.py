@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
 
 class Money(BaseModel):
@@ -175,3 +175,52 @@ class ShareLookupResponse(BaseModel):
     alternatives: list[AddressCandidate] = Field(default_factory=list)
     other_shares: list[SearchHit] = Field(default_factory=list)
     share: ShareRecord
+
+
+class Sale(BaseModel):
+    date: str = Field(description="Registration date (YYYY-MM-DD).")
+    price_dkk: int = Field(description="Registered trade price in kroner.")
+    price_per_sqm: int | float | None = Field(
+        None,
+        description="Kroner per square metre. Null when Boligsiden did not send an area.",
+    )
+    sale_type: str | None = Field(
+        None,
+        description="Trade type as returned by Boligsiden, such as normal, family, auction, or other.",
+    )
+
+
+class ActiveListing(BaseModel):
+    """Current Boligsiden listing. Only ``is_for_sale`` is set when the address is not on the market."""
+
+    is_for_sale: bool
+    price_dkk: int | None = Field(None, description="Asking price in kroner when the address is for sale.")
+    days_on_market: int | None = Field(None, description="Current days on market for the open listing.")
+    url: str | None = Field(None, description="Public Boligsiden page for the listing.")
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler):
+        if not self.is_for_sale:
+            return {"is_for_sale": False}
+        return handler(self)
+
+
+class SalesAddress(BaseModel):
+    address: str = Field(description="Formatted address.")
+    postal_code: str | None = None
+    city: str | None = None
+    municipality: str | None = None
+    property_type: str | None = Field(None, description="Boligsiden address type, such as villa or condo.")
+    living_area_m2: int | float | None = Field(None, description="Living area in square metres, when Boligsiden has it.")
+    address_id: str | None = Field(None, description="Boligsiden addressID.")
+    case_id: str | None = Field(None, description="Open Boligsiden caseID, when the address is for sale.")
+    url: str | None = Field(None, description="Public Boligsiden address page.")
+
+
+class SalesResponse(BaseModel):
+    query: str
+    address: SalesAddress
+    sales: list[Sale] = Field(default_factory=list, description="Registered trades, newest first.")
+    latest_sale: Sale | None = Field(None, description="Most recent registered trade, or null.")
+    active_listing: ActiveListing
+    raw: dict[str, Any] | None = Field(None, description="Upstream Boligsiden address JSON. Present only when raw=true.")
