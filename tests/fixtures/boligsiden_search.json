@@ -1,0 +1,60 @@
+{
+  "totalHits": 6,
+  "addresses": [
+    {
+      "addressID": "0a3f50aa-2a89-32b8-e044-0003ba298018",
+      "roadName": "Østre Pennehavevej",
+      "houseNumber": "27",
+      "zipCode": 2960,
+      "cityName": "Rungsted Kyst",
+      "addressType": "villa",
+      "livingArea": 250,
+      "slug": "oestre-pennehavevej-27-2960-rungsted-kyst"
+    },
+    {
+      "addressID": "0a3f50aa-2a85-32b8-e044-0003ba298018",
+      "roadName": "Østre Pennehavevej",
+      "houseNumber": "21",
+      "zipCode": 2960,
+      "cityName": "Rungsted Kyst",
+      "addressType": "villa",
+      "livingArea": 171,
+      "slug": "oestre-pennehavevej-21-2960-rungsted-kyst",
+      "isOnMarket": false
+    },
+    {
+      "addressID": "0a3f50aa-2a75-32b8-e044-0003ba298018",
+      "roadName": "Østre Pennehavevej",
+      "houseNumber": "8",
+      "floor": "0",
+      "zipCode": 2960,
+      "cityName": "Rungsted Kyst",
+      "addressType": "villa apartment"
+    },
+    {
+      "addressID": "0a3f50aa-2a76-32b8-e044-0003ba298018",
+      "roadName": "Østre Pennehavevej",
+      "houseNumber": "8",
+      "floor": "1",
+      "zipCode": 2960,
+      "cityName": "Rungsted Kyst",
+      "addressType": "villa apartment"
+    },
+    {
+      "addressID": "0a3f50aa-2a83-32b8-e044-0003ba298018",
+      "roadName": "Østre Pennehavevej",
+      "houseNumber": "20A",
+      "zipCode": 2960,
+      "cityName": "Rungsted Kyst",
+      "addressType": "villa"
+    },
+    {
+      "addressID": "0a3f50aa-2a84-32b8-e044-0003ba298018",
+      "roadName": "Østre Pennehavevej",
+      "houseNumber": "20B",
+      "zipCode": 2960,
+      "cityName": "Rungsted Kyst",
+      "addressType": "villa"
+    }
+  ]
+}

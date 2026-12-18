@@ -6,7 +6,7 @@ The search does not keep a copy of Matriklen, BBR, DAR or the plan register. One
 
 ## What was called live
 
-From this environment, TLS to `geoserver.plandata.dk` (37.49.142.127) timed out during the handshake. An in-process call on 18 December 2026 to `GET /api/opportunities/search` for the Hørsholm window returned HTTP 502 after each of the three Plandata layers failed with `ConnectTimeout`. The same URLs were fetched from another path and returned the JSON described below. `pytest` with `OPPORTUNITY_LIVE=1` calls the URLs from this process.
+From this environment, TLS to `geoserver.plandata.dk` (37.49.142.127) timed out during the handshake. A Chrome 110 TLS fingerprint (`curl_cffi`, the same approach Boligsiden needs) also timed out after 20 seconds, so the failure is not a client fingerprint. An in-process call on 18 December 2026 to `GET /api/opportunities/search` for the Hørsholm window returned HTTP 502 after each of the three Plandata layers failed with `ConnectTimeout`. The same URLs were fetched from another path and returned the JSON described below. `pytest` with `OPPORTUNITY_LIVE=1` calls the URLs from this process. The API still returns that upstream error. It does not replace it with an empty map or with sample plans.
 
 In-process, and successful: Matrikel WFS `GetCapabilities` with no key returned HTTP 401, and Bifrost `POST /search` with no key returned HTTP 401 `missing bearer credential`.
 

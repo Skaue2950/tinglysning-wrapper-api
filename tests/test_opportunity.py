@@ -254,7 +254,7 @@ def test_search_without_a_datafordeler_key_returns_plan_areas_and_no_properties(
     plandata = FakePlandata(_page("plandata_kommuneplanramme", [frame]), _page("plandata_lokalplan", []), _page("plandata_zonekort", []))
     cadastre = _not_configured_cadastre()
     service = _service(plandata, cadastre)
-    with TestClient(create_app(FakeRegisters(), service)) as client:
+    with TestClient(create_app(FakeRegisters(), opportunity=service)) as client:
         response = client.get("/api/opportunities/search", params={**WINDOW, "opportunity": "building_rights"})
         root = client.get("/")
         sources = client.get("/api/opportunities/sources")
@@ -432,7 +432,7 @@ def test_plandata_outage_is_an_error_and_not_an_empty_map():
             return None
 
     service = _service(Down())
-    with TestClient(create_app(FakeRegisters(), service)) as client:
+    with TestClient(create_app(FakeRegisters(), opportunity=service)) as client:
         response = client.get("/api/opportunities/search", params=WINDOW)
     assert response.status_code == 502
     assert response.json()["code"] == "upstream_error"
@@ -442,7 +442,7 @@ def test_plandata_outage_is_an_error_and_not_an_empty_map():
 
 def test_oversized_window_is_rejected():
     service = _service(FakePlandata(_page("plandata_kommuneplanramme", []), _page("plandata_lokalplan", []), _page("plandata_zonekort", [])))
-    with TestClient(create_app(FakeRegisters(), service)) as client:
+    with TestClient(create_app(FakeRegisters(), opportunity=service)) as client:
         response = client.get("/api/opportunities/search", params={"west": 12.0, "south": 55.0, "east": 13.0, "north": 56.0})
     assert response.status_code == 422
     assert response.json()["code"] == "invalid_request"

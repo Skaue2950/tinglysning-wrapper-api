@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 from fastapi import FastAPI, Query, Request
@@ -16,11 +17,13 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__
+from app.boligsiden import BoligsidenClient
 from app.client import TinglysningClient
 from app.errors import AmbiguousAddress, TinglysningError
-from app.models import LookupResponse, PropertyRecord, SearchResponse, ShareLookupResponse, ShareRecord
+from app.models import LookupResponse, PropertyRecord, SalesResponse, SearchResponse, ShareLookupResponse, ShareRecord
 from app.opportunity.models import OpportunitySearchResponse, OpportunitySourcesResponse
 from app.opportunity.service import OpportunityService
+from app.sales import SalesService
 from app.service import LookupService
 
 logger = logging.getLogger("tinglysning.api")
@@ -41,16 +44,26 @@ REST API and are not called here. Look up by address or by the register UUID.
 
 Pass ``raw=true`` on a detail route to add the upstream JSON as ``raw``.
 
+``GET /api/sales`` reads registered trades from the public Boligsiden API.
+That call does not use tinglysning.dk and does not need an API key.
+
 ``/api/opportunities/search`` is a separate on-demand search over Plandata
 and, when ``DATAFORDELER_API_KEY`` is set, Matriklen and BBR. Scores are
 estimates. Missing register values stay null.
 """
 
 
-def create_app(client: TinglysningClient | None = None, opportunity: OpportunityService | None = None) -> FastAPI:
+def create_app(
+    client: TinglysningClient | None = None,
+    sales: Any | None = None,
+    opportunity: OpportunityService | None = None,
+) -> FastAPI:
     owns_client = client is None
+    owns_sales = sales is None
     client = client or TinglysningClient.from_env()
+    sales = sales or BoligsidenClient.from_env()
     service = LookupService(client)
+    sales_service = SalesService(sales)
     owns_opportunity = opportunity is None
     opportunity = opportunity or OpportunityService.from_env()
 
@@ -61,6 +74,8 @@ def create_app(client: TinglysningClient | None = None, opportunity: Opportunity
             app.state.client.close()
         if app.state.owns_opportunity:
             app.state.opportunity.close()
+        if app.state.owns_sales:
+            app.state.sales_client.close()
 
     app = FastAPI(
         title="Tinglysning lookup API",
@@ -71,8 +86,11 @@ def create_app(client: TinglysningClient | None = None, opportunity: Opportunity
     app.state.client = client
     app.state.service = service
     app.state.opportunity = opportunity
+    app.state.sales_client = sales
+    app.state.sales = sales_service
     app.state.owns_client = owns_client
     app.state.owns_opportunity = owns_opportunity
+    app.state.owns_sales = owns_sales
 
     @app.exception_handler(AmbiguousAddress)
     async def ambiguous_handler(_request: Request, exc: AmbiguousAddress) -> JSONResponse:
@@ -172,6 +190,25 @@ def create_app(client: TinglysningClient | None = None, opportunity: Opportunity
     ) -> ShareRecord:
         """Normalised Andelsboligbog summary for a share UUID."""
         return app.state.service.get_share(str(share_uuid), include_raw=raw)
+
+    @app.get(
+        "/api/sales",
+        response_model=SalesResponse,
+        response_model_exclude_unset=True,
+        tags=["sales"],
+    )
+    def get_sales(
+        q: str = Query(..., min_length=1, max_length=300, description="Free-form Danish address or Boligsiden address ID."),
+        raw: bool = Query(False, description="Include the upstream Boligsiden address JSON."),
+    ) -> SalesResponse:
+        """Registered sale prices for one Danish address.
+
+        The address is resolved against Boligsiden. A street with several
+        properties, or a house with several units, returns 409 until the query
+        names a single one. ``sales`` is newest first. ``latest_sale`` repeats
+        the first of those, or is null when Boligsiden has no registered trade.
+        """
+        return app.state.sales.get_sales(q, include_raw=raw)
 
     @app.get("/api/opportunities/sources", response_model=OpportunitySourcesResponse, tags=["opportunities"])
     def opportunity_sources() -> OpportunitySourcesResponse:

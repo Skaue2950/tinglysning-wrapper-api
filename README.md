@@ -1,6 +1,6 @@
 # Tinglysning lookup API
 
-A small REST API for the public, unauthenticated property search on [tinglysning.dk](https://www.tinglysning.dk). It solves the site's ALTCHA proof-of-work and returns a normalised JSON document for the Tingbog (ejendom) and, where the address is in that register, the Andelsboligbog.
+A small REST API for the public, unauthenticated property search on [tinglysning.dk](https://www.tinglysning.dk), plus registered sale prices from the public [Boligsiden](https://www.boligsiden.dk) API. The tinglysning routes solve the site's ALTCHA proof-of-work and return a normalised JSON document for the Tingbog (ejendom) and, where the address is in that register, the Andelsboligbog. `GET /api/sales` does not use tinglysning.dk and does not need an API key.
 
 No API key, MitID login, or certificate is required. The certified system-to-system API (`/tinglysning/rest/`, OCES3) is a different service and is not called.
 
@@ -79,6 +79,11 @@ Nothing is required. All of these are optional:
 | `TINGLYSNING_TIMEOUT` | `20` | Seconds per upstream call |
 | `TINGLYSNING_CACHE_TTL` | `600` | In-memory cache lifetime, in seconds. `0` disables it |
 | `TINGLYSNING_USER_AGENT` | `tinglysning-api/1.0 (public register lookup)` | Sent on every tinglysning.dk call |
+| `BOLIGSIDEN_BASE_URL` | `https://api.boligsiden.dk` | Boligsiden origin used by `/api/sales` |
+| `BOLIGSIDEN_TIMEOUT` | `20` (or `TINGLYSNING_TIMEOUT`) | Seconds per Boligsiden call |
+| `BOLIGSIDEN_CACHE_TTL` | `600` (or `TINGLYSNING_CACHE_TTL`) | Cache lifetime for Boligsiden search and address payloads. `0` disables it |
+| `BOLIGSIDEN_USER_AGENT` | a browser user agent | Sent on every Boligsiden call |
+| `BOLIGSIDEN_IMPERSONATE` | `chrome110` | TLS fingerprint used for Boligsiden. Cloudflare challenges other clients on `/search/addresses` |
 | `PLANDATA_WFS_URL` | `https://geoserver.plandata.dk/geoserver/wfs` | Plandata WFS |
 | `OPPORTUNITY_TIMEOUT` | `30` | Seconds for one Plandata, Datafordeler or commercial call |
 | `OPPORTUNITY_CACHE_TTL` | same as `TINGLYSNING_CACHE_TTL` | In-memory cache of one search response, in seconds. `0` disables it |
@@ -92,7 +97,7 @@ Nothing is required. All of these are optional:
 | `COMMERCIAL_PROVIDER_API_KEY` | unset | Sent only to that provider, as a bearer token |
 | `COMMERCIAL_PROVIDER_NAME` | `commercial` | Source name stored on commercial values |
 
-There are no secrets. The cache is process-local and holds successful autocomplete, search, and book payloads. Challenges are not cached; each register call gets its own token.
+There are no secrets. The cache is process-local and holds successful autocomplete, search, and book payloads, plus Boligsiden search and address payloads. Challenges are not cached; each register call gets its own token.
 
 ## Endpoints
 
@@ -229,6 +234,50 @@ curl -sS --get http://127.0.0.1:8000/api/andel/lookup \
   --data-urlencode 'q=Vesterbrogade 50, 1. tv, 1620 København V'
 ```
 
+### `GET /api/sales?q=&raw=false`
+
+Registered trades (salgspriser) for one address, from Boligsiden's public API. No API key and no login.
+
+The route searches `GET https://api.boligsiden.dk/search/addresses` with the street in `roads` and, when the query has one, the postal code in `zipCodes`. Boligsiden ignores a `houseNumber` parameter, so the house, floor and door are applied to those rows locally. The chosen property is then read from `GET https://api.boligsiden.dk/addresses/{addressID}`.
+
+`sales` is newest first. Each item has `date`, `price_dkk`, `price_per_sqm` (a number, or null when the registration has no area) and `sale_type` as Boligsiden returns it (`normal`, `family`, `other`, and `auction` when the register sends that). `latest_sale` is the first of those, or null. `active_listing` is `{ "is_for_sale": false }` when the address is not listed, and otherwise includes the asking price, current days on market, and the public address URL.
+
+A street with more than one property, or a house with more than one unit, is **409** until the query names a single match. One remaining row is returned. No match is **404**.
+
+```bash
+curl -sS --get http://127.0.0.1:8000/api/sales \
+  --data-urlencode 'q=Østre Pennehavevej 21, 2960 Rungsted Kyst'
+```
+
+Verified live on 17 December 2026. Boligsiden has no `registrations` on this address, so the trade list is empty:
+
+```json
+{
+  "query": "Østre Pennehavevej 21, 2960 Rungsted Kyst",
+  "address": {
+    "address": "Østre Pennehavevej 21, 2960 Rungsted Kyst",
+    "postal_code": "2960",
+    "city": "Rungsted Kyst",
+    "municipality": "Hørsholm",
+    "property_type": "villa",
+    "living_area_m2": 171,
+    "address_id": "0a3f50aa-2a85-32b8-e044-0003ba298018",
+    "url": "https://www.boligsiden.dk/adresse/oestre-pennehavevej-21-2960-rungsted-kyst"
+  },
+  "sales": [],
+  "latest_sale": null,
+  "active_listing": {"is_for_sale": false}
+}
+```
+
+A registration that does exist looks like this (Østre Pennehavevej 27, the 2016 trade, same day):
+
+```json
+{"date": "2016-12-24", "price_dkk": 7350000, "price_per_sqm": 27122, "sale_type": "normal"}
+```
+
+`?raw=true` adds the upstream address JSON as `raw`.
+
 ### `GET /api/opportunities/search`
 
 Geographic search for published building percentages and subdivision rules, and for cadastral properties when a Datafordeler key is configured.
@@ -261,11 +310,12 @@ Reports which sources this process will call. It does not contact them and does 
 
 | HTTP | `code` | When |
 | --- | --- | --- |
-| 404 | `not_found` | No address suggestion, or the register has no row |
-| 409 | `ambiguous_address` | Lookup of a street with no house number. `candidates` is included |
+| 404 | `not_found` | No address suggestion, or the register has no row. For `/api/sales`, Boligsiden has no matching address |
+| 409 | `ambiguous_address` | Lookup of a street with no house number, or `/api/sales` matched more than one property. `candidates` is included |
 | 422 | `invalid_request` | Opportunity window is outside Denmark, reversed, or larger than the area cap. A missing `q` or a bad UUID is also 422 |
-| 429 | `rate_limited` | tinglysning.dk returned `statuskode` 7 |
-| 502 | `upstream_error` | Timeout, non-JSON body, or an upstream HTTP error |
+| 429 | `rate_limited` | tinglysning.dk returned `statuskode` 7, or Boligsiden returned HTTP 429 |
+| 502 | `upstream_error` | Non-JSON body, connection failure, upstream HTTP error, or a tinglysning.dk or Plandata timeout |
+| 504 | `upstream_timeout` | A Boligsiden call exceeded the client timeout |
 
 ```json
 {"detail": "Ejendommen kunne ikke findes.", "code": "not_found"}
@@ -280,7 +330,7 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-The live check is off unless you opt in. It looks up Østre Pennehavevej 21, 2960 Rungsted Kyst and Vesterbrogade 50, 1. tv, 1620 København V.
+The live check is off unless you opt in. It looks up Østre Pennehavevej 21, 2960 Rungsted Kyst in both the Tingbog and Boligsiden, and Vesterbrogade 50, 1. tv, 1620 København V in Andelsboligbogen.
 
 ```bash
 TINGLYSNING_LIVE=1 pytest tests/test_live.py

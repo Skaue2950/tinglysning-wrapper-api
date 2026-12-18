@@ -1,0 +1,52 @@
+{
+  "addressID": "0a3f50aa-2a89-32b8-e044-0003ba298018",
+  "addressType": "villa",
+  "casePrice": 12995000,
+  "cityName": "Rungsted Kyst",
+  "houseNumber": "27",
+  "isOnMarket": true,
+  "livingArea": 250,
+  "municipality": {"name": "Hørsholm"},
+  "roadName": "Østre Pennehavevej",
+  "slug": "oestre-pennehavevej-27-2960-rungsted-kyst",
+  "zipCode": 2960,
+  "registrations": [
+    {
+      "amount": 1600000,
+      "date": "1992-09-20",
+      "municipalityCode": 223,
+      "propertyNumber": 58299,
+      "registrationID": "112267",
+      "type": "normal"
+    },
+    {
+      "amount": 1636250,
+      "area": 223,
+      "date": "2023-11-27",
+      "municipalityCode": 223,
+      "propertyNumber": 58299,
+      "registrationID": "5967910",
+      "type": "family"
+    },
+    {
+      "amount": 7350000,
+      "area": 250,
+      "date": "2016-12-24",
+      "livingArea": 271,
+      "municipalityCode": 223,
+      "perAreaPrice": 27122,
+      "propertyNumber": 58531,
+      "registrationID": "4967814",
+      "type": "normal"
+    }
+  ],
+  "cases": [
+    {
+      "caseID": "033ee639-1095-4691-b627-b55074d24885",
+      "status": "open",
+      "priceCash": 12995000,
+      "daysOnMarket": 93,
+      "slug": "oestre-pennehavevej-27-2960-rungsted-kyst"
+    }
+  ]
+}
