@@ -6,6 +6,8 @@ No API key, MitID login, or certificate is required. The certified system-to-sys
 
 Interactive OpenAPI docs: [`/docs`](http://127.0.0.1:8000/docs). A Danish test page at [`/`](http://127.0.0.1:8000/) searches Tingbogen or Andelsboligbogen in the browser and, when a lookup matches a whole street (HTTP 409), lists the addresses so you can open one. It is static HTML, CSS and JS served by this app (`app/static/`), with no frontend build, so the same page works under uvicorn, Docker and Vercel.
 
+`GET /api/opportunities/search` is a separate geographic search. It asks Plandata for adopted plan frames, local-plan subareas and the zone map inside a bounding box. Matriklen and BBR are called only when `DATAFORDELER_API_KEY` is set. Scores are estimates. The source notes are in [docs/source-investigation.md](docs/source-investigation.md).
+
 ## What you get
 
 A property response contains:
@@ -82,6 +84,18 @@ Nothing is required. All of these are optional:
 | `BOLIGSIDEN_CACHE_TTL` | `600` (or `TINGLYSNING_CACHE_TTL`) | Cache lifetime for Boligsiden search and address payloads. `0` disables it |
 | `BOLIGSIDEN_USER_AGENT` | a browser user agent | Sent on every Boligsiden call |
 | `BOLIGSIDEN_IMPERSONATE` | `chrome110` | TLS fingerprint used for Boligsiden. Cloudflare challenges other clients on `/search/addresses` |
+| `PLANDATA_WFS_URL` | `https://geoserver.plandata.dk/geoserver/wfs` | Plandata WFS |
+| `OPPORTUNITY_TIMEOUT` | `30` | Seconds for one Plandata, Datafordeler or commercial call |
+| `OPPORTUNITY_CACHE_TTL` | same as `TINGLYSNING_CACHE_TTL` | In-memory cache of one search response, in seconds. `0` disables it |
+| `OPPORTUNITY_MAX_AREA_M2` | `4000000` | Largest window, in square metres |
+| `DATAFORDELER_API_KEY` | unset | Matriklen and BBR. Unset means those sources are not called |
+| `DATAFORDELER_MAT_WFS_URL` | Matriklen2 WFS URL in the investigation note | Override if Datafordeler changes the path |
+| `DATAFORDELER_MAT_TYPENAME` | `mat:Jordstykke_Gaeldende` | Matrikel layer |
+| `DATAFORDELER_BBR_WFS_URL` | BBR entity WFS URL in the investigation note | Override if Datafordeler changes the path |
+| `DATAFORDELER_BBR_TYPENAME` | `bygning_current` | BBR layer |
+| `COMMERCIAL_PROVIDER_URL` | unset | Optional. Unset means no commercial call |
+| `COMMERCIAL_PROVIDER_API_KEY` | unset | Sent only to that provider, as a bearer token |
+| `COMMERCIAL_PROVIDER_NAME` | `commercial` | Source name stored on commercial values |
 
 There are no secrets. The cache is process-local and holds successful autocomplete, search, and book payloads, plus Boligsiden search and address payloads. Challenges are not cached; each register call gets its own token.
 
@@ -264,15 +278,43 @@ A registration that does exist looks like this (Østre Pennehavevej 27, the 2016
 
 `?raw=true` adds the upstream address JSON as `raw`.
 
+### `GET /api/opportunities/search`
+
+Geographic search for published building percentages and subdivision rules, and for cadastral properties when a Datafordeler key is configured.
+
+`west`, `south`, `east` and `north` are WGS84 degrees. The box must sit inside Denmark and be at most 4 km². `opportunity` is `all` (default), `building_rights` or `subdivision`. `limit` is 1–100 (default 50). `include_geometry=true` adds GeoJSON.
+
+Plandata receives the window as a CQL `BBOX` in EPSG:25832. `building_rights` also sends `bebygpct > 0`. `subdivision` sends `minuds > 0 OR udsbefor = true` on the local-plan layer. Those two filters were checked against the live WFS on 18 December 2026. A window around Hørsholm (`12.52,55.88` to `12.54,55.90`) returned municipal frames including “Område ved Ulvemosen” and “Piet Heins Vej”, each with `bebygpct` 40.
+
+Every value has `source`, `retrieved_at` and `confidence`. `confidence: "missing"` with `value: null` means the register response did not include it. `building_rights` and `subdivision` are estimates. `potential: true` means the arithmetic in `method` came out positive. It is not a building permit and not a subdivision permit.
+
+Without `DATAFORDELER_API_KEY`, `properties` is empty and the Matrikel and BBR sources are `credentials_required`. Plan areas are still returned. With a key, parcels from `mat:Jordstykke_Gaeldende` are grouped on BFE when that field is present (`BFEnummer`, `bfeNummer` or `samletFastEjendomBFEnummer`). BBR buildings are joined by point-in-polygon, and only rows whose `status` is the text `Gældende` contribute `byg038SamletBygningsareal`. That BBR field excludes basement and roof floor.
+
+An optional commercial provider is used only when both `COMMERCIAL_PROVIDER_URL` and `COMMERCIAL_PROVIDER_API_KEY` are set. It must return JSON `{"parcels": [...]}` from `GET {url}/parcels`. Its numbers stay under its own source name and do not replace Matrikel areas.
+
+```bash
+curl -sS --get http://127.0.0.1:8000/api/opportunities/search \
+  --data-urlencode 'west=12.52' \
+  --data-urlencode 'south=55.88' \
+  --data-urlencode 'east=12.54' \
+  --data-urlencode 'north=55.90' \
+  --data-urlencode 'opportunity=building_rights' \
+  --data-urlencode 'limit=5'
+```
+
+### `GET /api/opportunities/sources`
+
+Reports which sources this process will call. It does not contact them and does not reveal key values.
+
 ## Errors
 
 | HTTP | `code` | When |
 | --- | --- | --- |
 | 404 | `not_found` | No address suggestion, or the register has no row. For `/api/sales`, Boligsiden has no matching address |
 | 409 | `ambiguous_address` | Lookup of a street with no house number, or `/api/sales` matched more than one property. `candidates` is included |
-| 422 | | `q` is missing, or the UUID is not a UUID |
+| 422 | `invalid_request` | Opportunity window is outside Denmark, reversed, or larger than the area cap. A missing `q` or a bad UUID is also 422 |
 | 429 | `rate_limited` | tinglysning.dk returned `statuskode` 7, or Boligsiden returned HTTP 429 |
-| 502 | `upstream_error` | Non-JSON body, connection failure, upstream HTTP error, or a tinglysning.dk timeout |
+| 502 | `upstream_error` | Non-JSON body, connection failure, upstream HTTP error, or a tinglysning.dk or Plandata timeout |
 | 504 | `upstream_timeout` | A Boligsiden call exceeded the client timeout |
 
 ```json
@@ -292,7 +334,10 @@ The live check is off unless you opt in. It looks up Østre Pennehavevej 21, 296
 
 ```bash
 TINGLYSNING_LIVE=1 pytest tests/test_live.py
+OPPORTUNITY_LIVE=1 pytest tests/test_opportunity_live.py
 ```
+
+`tests/test_opportunity.py` uses the recorded Plandata attributes in `tests/fixtures/plandata_ramme.json` and square geometries written in the test. Those squares are not the published plan shapes. The search does not read that fixture at runtime.
 
 ## Polite use
 

@@ -21,6 +21,8 @@ from app.boligsiden import BoligsidenClient
 from app.client import TinglysningClient
 from app.errors import AmbiguousAddress, TinglysningError
 from app.models import LookupResponse, PropertyRecord, SalesResponse, SearchResponse, ShareLookupResponse, ShareRecord
+from app.opportunity.models import OpportunitySearchResponse, OpportunitySourcesResponse
+from app.opportunity.service import OpportunityService
 from app.sales import SalesService
 from app.service import LookupService
 
@@ -44,22 +46,34 @@ Pass ``raw=true`` on a detail route to add the upstream JSON as ``raw``.
 
 ``GET /api/sales`` reads registered trades from the public Boligsiden API.
 That call does not use tinglysning.dk and does not need an API key.
+
+``/api/opportunities/search`` is a separate on-demand search over Plandata
+and, when ``DATAFORDELER_API_KEY`` is set, Matriklen and BBR. Scores are
+estimates. Missing register values stay null.
 """
 
 
-def create_app(client: TinglysningClient | None = None, sales: Any | None = None) -> FastAPI:
+def create_app(
+    client: TinglysningClient | None = None,
+    sales: Any | None = None,
+    opportunity: OpportunityService | None = None,
+) -> FastAPI:
     owns_client = client is None
     owns_sales = sales is None
     client = client or TinglysningClient.from_env()
     sales = sales or BoligsidenClient.from_env()
     service = LookupService(client)
     sales_service = SalesService(sales)
+    owns_opportunity = opportunity is None
+    opportunity = opportunity or OpportunityService.from_env()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         yield
         if app.state.owns_client:
             app.state.client.close()
+        if app.state.owns_opportunity:
+            app.state.opportunity.close()
         if app.state.owns_sales:
             app.state.sales_client.close()
 
@@ -71,9 +85,11 @@ def create_app(client: TinglysningClient | None = None, sales: Any | None = None
     )
     app.state.client = client
     app.state.service = service
+    app.state.opportunity = opportunity
     app.state.sales_client = sales
     app.state.sales = sales_service
     app.state.owns_client = owns_client
+    app.state.owns_opportunity = owns_opportunity
     app.state.owns_sales = owns_sales
 
     @app.exception_handler(AmbiguousAddress)
@@ -193,6 +209,44 @@ def create_app(client: TinglysningClient | None = None, sales: Any | None = None
         the first of those, or is null when Boligsiden has no registered trade.
         """
         return app.state.sales.get_sales(q, include_raw=raw)
+
+    @app.get("/api/opportunities/sources", response_model=OpportunitySourcesResponse, tags=["opportunities"])
+    def opportunity_sources() -> OpportunitySourcesResponse:
+        """Which property sources this process will call. Does not contact them."""
+        return app.state.opportunity.describe()
+
+    @app.get("/api/opportunities/search", response_model=OpportunitySearchResponse, tags=["opportunities"])
+    def search_opportunities(
+        west: float = Query(..., description="Western longitude, WGS84."),
+        south: float = Query(..., description="Southern latitude, WGS84."),
+        east: float = Query(..., description="Eastern longitude, WGS84."),
+        north: float = Query(..., description="Northern latitude, WGS84."),
+        limit: int = Query(50, ge=1, le=100, description="Maximum features requested from each plan layer, and maximum properties returned."),
+        opportunity: str = Query(
+            "all",
+            pattern="^(all|building_rights|subdivision)$",
+            description="all returns the window. building_rights and subdivision add an upstream Plandata filter and keep only properties whose estimate is positive.",
+        ),
+        include_geometry: bool = Query(False, description="Include GeoJSON. Centroids are always returned when the geometry was fetched."),
+    ) -> OpportunitySearchResponse:
+        """Find plan areas, and cadastral properties when a Datafordeler key is set.
+
+        The window is sent to Plandata as a bounding box. A building-rights
+        search also asks Plandata for ``bebygpct > 0``. A subdivision search
+        asks for a published minimum plot size or a registered ban. Matriklen
+        and BBR are called only when ``DATAFORDELER_API_KEY`` is set. An
+        optional commercial provider is called only when both its URL and key
+        are set. Scores are estimates with the inputs that produced them.
+        """
+        return app.state.opportunity.search(
+            west=west,
+            south=south,
+            east=east,
+            north=north,
+            limit=limit,
+            opportunity=opportunity,
+            include_geometry=include_geometry,
+        )
 
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
     return app

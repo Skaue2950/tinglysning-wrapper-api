@@ -1,0 +1,25 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "theme_pdk_kommuneplanramme_alle_vedtaget_v.2746592",
+      "geometry": null,
+      "properties": {
+        "planid": 11331133,
+        "plannavn": "Område ved Ulvemosen",
+        "plannr": "2.BE4",
+        "anvgen": 21,
+        "fzone": 1,
+        "datoikraft": 20250624,
+        "komnr": 223,
+        "bebygpct": 40,
+        "bebygpctaf": 3
+      }
+    }
+  ],
+  "totalFeatures": 35,
+  "numberMatched": 35,
+  "numberReturned": 1,
+  "timeStamp": "2026-12-18T17:16:56.846Z"
+}
