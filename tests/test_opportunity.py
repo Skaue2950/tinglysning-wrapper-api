@@ -775,3 +775,165 @@ def test_opfoert_counts_as_floor_area_and_historisk_does_not_become_zero():
     assert historic.existing_floor_area_m2.value is None
     assert historic.building_rights.potential is None
     assert historic.building_rights.results["residual_floor_m2"].value is None
+
+
+def test_other_lifecycle_buildings_do_not_discard_an_existing_floor_area():
+    frame = _cover(
+        "plandata_kommuneplanramme",
+        "Plandata.dk WFS municipal",
+        {"planid": 1, "plannavn": "Bolig", "anvgen": 11, "fzone": 1, "bebygpct": 40, "bebygpctaf": 3, "komnr": 223},
+    )
+    zone = _cover("plandata_zonekort", "Plandata.dk WFS zone", {"planid": 3, "zone": 1, "zonestatus": "Byzone", "komnr": 223})
+    geometry = {"type": "Polygon", "coordinates": [_ring(12.502, 55.802, 12.508, 55.808)]}
+    parcels = CadastrePage(
+        source_id="datafordeler_matrikel",
+        status="ok",
+        documentation_url="https://datafordeler.dk/mat",
+        licence="CC BY 4.0",
+        retrieved_at="2026-12-18T18:00:00Z",
+        features=[
+            CadastreFeature(
+                feature_id="parcel-1",
+                properties={"matrikelnummer": "10eo", "ejerlavskode": 130753, "registreretAreal": 1418, "samletFastEjendomLokalId": "not-a-bfe"},
+                geometry=geometry,
+                retrieved_at="2026-12-18T18:00:00Z",
+                source="Matriklen2 WFS",
+                source_url="https://wfs.datafordeler.dk/mat",
+            )
+        ],
+    )
+    buildings = CadastrePage(
+        source_id="datafordeler_bbr",
+        status="ok",
+        documentation_url="https://datafordeler.dk/bbr",
+        licence="BBR terms",
+        retrieved_at="2026-12-18T18:00:01Z",
+        features=[
+            CadastreFeature(
+                feature_id="house",
+                properties={"status": "6", "byg038SamletBygningsareal": 171},
+                geometry={"type": "Point", "coordinates": [12.505, 55.805]},
+                retrieved_at="2026-12-18T18:00:01Z",
+                source="BBR",
+                source_url="https://wfs.datafordeler.dk/bbr",
+            ),
+            CadastreFeature(
+                feature_id="planned",
+                properties={"status": "2", "byg038SamletBygningsareal": 999},
+                geometry={"type": "Point", "coordinates": [12.505, 55.805]},
+                retrieved_at="2026-12-18T18:00:01Z",
+                source="BBR",
+                source_url="https://wfs.datafordeler.dk/bbr",
+            ),
+            CadastreFeature(
+                feature_id="unknown",
+                properties={"byg038SamletBygningsareal": 50},
+                geometry={"type": "Point", "coordinates": [12.506, 55.806]},
+                retrieved_at="2026-12-18T18:00:01Z",
+                source="BBR",
+                source_url="https://wfs.datafordeler.dk/bbr",
+            ),
+        ],
+        matched=3,
+    )
+    service = _service(
+        FakePlandata(_page("plandata_kommuneplanramme", [frame]), _page("plandata_lokalplan", []), _page("plandata_zonekort", [zone])),
+        FakeCadastre(parcels, buildings, configured=True),
+    )
+    prop = service.search(**WINDOW, limit=10, opportunity="building_rights", include_geometry=False).properties[0]
+    assert prop.bfe_nummer.value is None
+    assert "not a BFE number" in prop.bfe_nummer.missing_reason
+    assert "not-a-bfe" not in str(prop.bfe_nummer.value)
+    assert prop.existing_floor_area_m2.value == 171
+    assert prop.building_rights.potential is True
+
+
+def test_datafordeler_follows_startindex_until_every_feature_is_read():
+    def handler(request: httpx.Request) -> httpx.Response:
+        start = int(request.url.params.get("startIndex", "0"))
+        count = int(request.url.params["count"])
+        features = []
+        for index in range(start, min(start + count, 3)):
+            features.append({
+                "type": "Feature",
+                "id": f"parcel-{index}",
+                "properties": {"matrikelnummer": str(index), "registreretAreal": 10},
+                "geometry": None,
+            })
+        return httpx.Response(200, json={"type": "FeatureCollection", "features": features, "numberMatched": 3})
+
+    client = DatafordelerClient(api_key="secret-key", user_agent="test", http=httpx.Client(transport=httpx.MockTransport(handler)))
+    page = client.parcels((720000, 6198000, 720010, 6198010), 1)
+    client.close()
+    assert [feature.feature_id for feature in page.features] == ["parcel-0", "parcel-1", "parcel-2"]
+    assert page.matched == 3
+    assert page.truncated is False
+    assert "secret-key" not in str(page.detail)
+
+
+def test_address_parcel_is_kept_when_it_is_not_among_the_first_results():
+    lon, lat = 12.505, 55.805
+    features = []
+    for index in range(60):
+        features.append(
+            CadastreFeature(
+                feature_id=f"other-{index}",
+                properties={"matrikelnummer": f"9{index}", "ejerlavskode": 1, "registreretAreal": 400, "samletFastEjendomLokalId": f"local-{index}"},
+                geometry={"type": "Polygon", "coordinates": [_ring(12.40, 55.70, 12.401, 55.701)]},
+                retrieved_at="2026-12-18T19:40:00Z",
+                source="Matriklen2 WFS",
+                source_url="https://wfs.datafordeler.dk/mat",
+            )
+        )
+    features.append(
+        CadastreFeature(
+            feature_id="parcel-10eo",
+            properties={"matrikelnummer": "10eo", "ejerlavskode": 130753, "registreretAreal": 1418, "samletFastEjendomLokalId": "sfe-local"},
+            geometry={"type": "Polygon", "coordinates": [_ring(12.504, 55.804, 12.506, 55.806)]},
+            retrieved_at="2026-12-18T19:40:00Z",
+            source="Matriklen2 WFS",
+            source_url="https://wfs.datafordeler.dk/mat",
+        )
+    )
+    parcels = CadastrePage(
+        source_id="datafordeler_matrikel",
+        status="ok",
+        documentation_url="https://datafordeler.dk/mat",
+        licence="CC BY 4.0",
+        retrieved_at="2026-12-18T19:40:00Z",
+        features=features,
+        matched=len(features),
+    )
+    buildings = CadastrePage(
+        source_id="datafordeler_bbr",
+        status="ok",
+        documentation_url="https://datafordeler.dk/bbr",
+        licence="BBR terms",
+        retrieved_at="2026-12-18T19:40:00Z",
+        features=[
+            CadastreFeature(
+                feature_id="house",
+                properties={"status": "Opført", "byg038SamletBygningsareal": 171},
+                geometry={"type": "Point", "coordinates": [lon, lat]},
+                retrieved_at="2026-12-18T19:40:00Z",
+                source="BBR",
+                source_url="https://wfs.datafordeler.dk/bbr",
+            )
+        ],
+        matched=1,
+    )
+    service = _service(
+        FakePlandata(_page("plandata_kommuneplanramme", []), _page("plandata_lokalplan", []), _page("plandata_zonekort", [])),
+        FakeCadastre(parcels, buildings, configured=True),
+    )
+    survey = service.survey_point(lon, lat, bfe_numbers=[2382606], matrikelnumre=["10eo"])
+    assert survey.parcel_status == "ok"
+    assert survey.selected is not None
+    assert survey.selected.cadastral_parcels[0].matrikelnummer.value == "10eo"
+    assert survey.selected.plot_area_m2.value == 1418
+    assert survey.selected.bfe_nummer.value is None
+    assert survey.selected.existing_floor_area_m2.value == 171
+    missed = service.survey_point(12.42, 55.72)
+    assert missed.parcel_status == "not_found"
+    assert missed.selected is None
+    assert "No parcel polygon" in (missed.parcel_detail or "")

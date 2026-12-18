@@ -39,6 +39,9 @@ BBR_URL = "https://wfs.datafordeler.dk/BBR/BBR_WFS/1.0.0/WFS"
 BBR_TYPE = "bygning_current"
 BBR_DOC = "https://datafordeler.dk/dataoversigt/bygnings-og-boligregistret-bbr/bbr-wfs-entiteter/"
 MAT_LICENCE = "CC BY 4.0, Geodatastyrelsen, Matriklen. Credit Geodatastyrelsen."
+# One GetFeature page. The client follows startIndex until numberMatched is
+# reached. 5000 stays under the documented WFS count ceiling of 10000.
+PAGE_CAP = 5000
 BBR_LICENCE = (
     "BBR terms on the Datafordeler service page: do not imply official endorsement; "
     "property records can be personal data. A CC BY statement was not on that page."
@@ -164,6 +167,64 @@ class DatafordelerClient:
         )
 
     def _collect(self, source_id: str, url: str, params: dict[str, str], doc: str, licence: str, source: str, accept: str) -> CadastrePage:
+        page_size = max(1, min(int(params.get("count") or 100), 1000))
+        features: list[CadastreFeature] = []
+        seen: set[str] = set()
+        matched: int | None = None
+        stamp: str | None = None
+        start = 0
+        while start < PAGE_CAP:
+            page_params = dict(params)
+            page_params["startIndex"] = str(start)
+            page_params["count"] = str(min(page_size, PAGE_CAP - start))
+            page = self._fetch_page(source_id, url, page_params, doc, licence, source, accept)
+            if page.status != "ok":
+                if features:
+                    return CadastrePage(
+                        source_id=source_id,
+                        status="error",
+                        documentation_url=doc,
+                        licence=licence,
+                        retrieved_at=stamp,
+                        features=features,
+                        matched=matched,
+                        truncated=True,
+                        detail=page.detail,
+                    )
+                return page
+            fresh = []
+            for feature in page.features:
+                key = feature.feature_id or _feature_key(feature)
+                if key in seen:
+                    continue
+                seen.add(key)
+                fresh.append(feature)
+            if page.features and not fresh:
+                break
+            features.extend(fresh)
+            stamp = stamp or page.retrieved_at
+            if page.matched is not None:
+                matched = page.matched
+            if not page.features or not fresh:
+                break
+            if matched is not None and len(features) >= matched:
+                break
+            if len(page.features) < int(page_params["count"]):
+                break
+            start += len(page.features)
+        truncated = bool(matched is not None and len(features) < matched) or len(features) >= PAGE_CAP and (matched is None or matched > len(features))
+        return CadastrePage(
+            source_id=source_id,
+            status="ok",
+            documentation_url=doc,
+            licence=licence,
+            retrieved_at=stamp,
+            features=features,
+            matched=matched,
+            truncated=truncated,
+        )
+
+    def _fetch_page(self, source_id: str, url: str, params: dict[str, str], doc: str, licence: str, source: str, accept: str) -> CadastrePage:
         try:
             response = self._http.get(
                 url,
@@ -239,9 +300,6 @@ class DatafordelerClient:
                     source_url=url,
                 )
             )
-        matched = _matched_count(payload.get("numberMatched"))
-        limit = int(params.get("count") or len(features) or 0)
-        truncated = bool(matched is not None and (matched > len(features) or matched > limit))
         return CadastrePage(
             source_id=source_id,
             status="ok",
@@ -249,9 +307,14 @@ class DatafordelerClient:
             licence=licence,
             retrieved_at=stamp,
             features=features,
-            matched=matched,
-            truncated=truncated,
+            matched=_matched_count(payload.get("numberMatched")),
+            truncated=False,
         )
+
+
+def _feature_key(feature: CadastreFeature) -> str:
+    marker = feature.properties.get("matrikelnummer") or feature.properties.get("id_lokalId") or ""
+    return f"{marker}:{feature.geometry}"
 
 
 def redact(text: str, secret: str | None = None) -> str:
