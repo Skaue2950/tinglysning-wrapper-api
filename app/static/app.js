@@ -36,6 +36,10 @@
       title: "Henter den fulde post",
       body: "Tinglysning.dk kræver et nyt ALTCHA-bevis, så det kan tage et par sekunder.",
     },
+    dossier: {
+      title: "Samler ejendomsdossier",
+      body: "Tingbog, Boligsiden og plandata hentes. Et selskab slås op i CVR. Det kan tage et halvt minut.",
+    },
   };
 
   const form = document.querySelector("#lookup-form");
@@ -75,7 +79,8 @@
 
   function currentRegister() {
     const selected = form.querySelector('input[name="register"]:checked');
-    return selected && selected.value === "andel" ? "andel" : "tingbog";
+    if (selected && (selected.value === "andel" || selected.value === "dossier")) return selected.value;
+    return "tingbog";
   }
 
   function selectRegister(register) {
@@ -90,10 +95,12 @@
   }
 
   function lookupPath(register) {
+    if (register === "dossier") return "/api/dossier";
     return register === "andel" ? "/api/andel/lookup" : "/api/lookup";
   }
 
   function searchPath(register) {
+    if (register === "dossier") return "/api/search";
     return register === "andel" ? "/api/andel/search" : "/api/search";
   }
 
@@ -110,6 +117,7 @@
   }
 
   function registerName(register) {
+    if (register === "dossier") return "Ejendomsdossieret";
     return register === "andel" ? "Andelsboligbogen" : "Tingbogen";
   }
 
@@ -683,7 +691,9 @@
     if (outcome.status === 404 || (outcome.body && outcome.body.code === "not_found")) {
       return {
         title: "Ingen resultater",
-        body: `Vi fandt ikke noget i ${book} for den søgning. Tjek stavning, etage og side, eller prøv et af eksemplerne.`,
+        body: register === "dossier"
+          ? "Adressen blev hverken fundet i Tingbogen eller hos Boligsiden."
+          : `Vi fandt ikke noget i ${book} for den søgning. Tjek stavning, etage og side, eller prøv et af eksemplerne.`,
       };
     }
     if (outcome.status === 429 || (outcome.body && outcome.body.code === "rate_limited")) {
@@ -871,6 +881,176 @@
     show(shell(outcome, heading, overview, lookupOutcome), "Flere mulige adresser");
   }
 
+  function sourcedDisplay(sourced) {
+    if (!sourced || sourced.missing || sourced.value == null || sourced.value === "") {
+      return sourced && sourced.missing_reason ? `Ikke i kilden. ${sourced.missing_reason}` : "Ikke i kilden";
+    }
+    const value = sourced.value;
+    if (Array.isArray(value)) return value.length ? value.map(String).join(", ") : "Ingen";
+    if (typeof value === "boolean") return value ? "Ja" : "Nej";
+    if (value && typeof value === "object") {
+      if (value.label) return value.code != null && value.code !== "" ? `${value.label} (${value.code})` : String(value.label);
+      return JSON.stringify(value);
+    }
+    return String(value);
+  }
+
+  function sourceLine(sourced) {
+    if (!sourced) return null;
+    const bits = [sourced.source, sourced.retrieved_at, sourced.confidence].filter(Boolean);
+    return h("p", { class: "source-line", text: bits.join(" · ") });
+  }
+
+  function renderOwner(owner) {
+    const block = h("div", { class: "owner-block" }, [
+      h("div", { class: "facts" }, [
+        fact("Navn", sourcedDisplay(owner.name)),
+        fact("Andel", sourcedDisplay(owner.share)),
+      ]),
+      sourceLine(owner.name),
+    ]);
+    if (owner.kind === "private_person") {
+      block.append(h("p", { class: "note", text: owner.cvr_detail || "CVR er ikke slået op." }));
+      return block;
+    }
+    if (owner.cvr_status !== "ok" || !owner.cvr) {
+      block.append(h("p", { class: "note", text: owner.cvr_detail || "CVR blev ikke hentet." }));
+      if (owner.cvr_candidates && owner.cvr_candidates.length) {
+        block.append(h("p", { text: "Flere selskaber har samme navn:" }));
+        block.append(h("ul", {}, owner.cvr_candidates.map((item) => h("li", { text: `${item.name} · CVR ${item.cvr_nummer || "ikke i kilden"}` }))));
+      }
+      return block;
+    }
+    const card = owner.cvr;
+    block.append(h("div", { class: "facts" }, [
+      fact("CVR", sourcedDisplay(card.cvr_nummer)),
+      fact("Status", sourcedDisplay(card.status)),
+      fact("Adresse", sourcedDisplay(card.address), true),
+      fact("Branche", sourcedDisplay(card.industry), true),
+      fact("Reklamebeskyttet", sourcedDisplay(card.advertising_protected)),
+    ]));
+    block.append(sourceLine(card.cvr_nummer));
+    const participants = card.participants || [];
+    block.append(h("h4", { text: "Deltagere i CVR" }));
+    block.append(participants.length
+      ? h("ul", {}, participants.map((item) => h("li", { text: `${item.name} · ${item.kind === "company" ? "selskab" : "person"}` })))
+      : h("p", { class: "empty", text: card.participants_note || "Ingen deltagere i svaret." }));
+    if (card.participants_note && participants.length) block.append(h("p", { class: "source-line", text: card.participants_note }));
+    const others = card.other_companies || [];
+    block.append(h("h4", { text: "Andre virksomheder i CVR" }));
+    block.append(others.length
+      ? h("ul", {}, others.map((item) => h("li", { text: `${item.name}${item.cvr_nummer ? ` · CVR ${item.cvr_nummer}` : ""} · ${item.relation}` })))
+      : h("p", { class: "empty", text: "Ingen andre virksomheder i svaret." }));
+    block.append(h("p", { class: "source-line", text: card.other_companies_note || "" }));
+    return block;
+  }
+
+  function ownerInfoCard(owners) {
+    const body = h("div", {});
+    if (!owners.length) body.append(h("p", { class: "empty", text: "Ingen ejere i tingbogen for dette opslag." }));
+    for (const owner of owners) body.append(renderOwner(owner));
+    body.append(h("p", { class: "source-line", text: "Opslag på sociale medier indgår ikke." }));
+    return card("Ejer", body, owners.length || null);
+  }
+
+  function signalValue(signal) {
+    const value = signal.value;
+    if (value == null) return "";
+    if (signal.id === "encumbrance_cover" && value.ratio != null) {
+      return `Forhold ${Number(value.ratio).toLocaleString("da-DK", { maximumFractionDigits: 4 })}`;
+    }
+    if (signal.id === "sale_versus_valuation" && value.ratio != null) {
+      return `Forhold ${Number(value.ratio).toLocaleString("da-DK", { maximumFractionDigits: 4 })}`;
+    }
+    if (signal.id === "floor_area_gap" && value.difference_m2 != null) {
+      return `Forskel ${Number(value.difference_m2).toLocaleString("da-DK")} m²`;
+    }
+    if (signal.id === "register_identity") return value.result === "match" ? "Ens" : value.result === "mismatch" ? "Forskellig" : "Ikke i kilden";
+    if (signal.id === "easement_text") return Array.isArray(value) && value.length ? value.join("; ") : "Ingen titel matchede.";
+    if (value && value.residual_floor_m2 != null) return `Rest ${Number(value.residual_floor_m2).toLocaleString("da-DK")} m²`;
+    if (value && value.potential != null) return value.potential ? "Skønnet er positivt" : "Skønnet er ikke positivt";
+    return typeof value === "string" ? value : "";
+  }
+
+  function signalsCard(signals) {
+    const wrap = h("div", {});
+    if (!signals.length) wrap.append(h("p", { class: "empty", text: "Ingen krydsfelter." }));
+    for (const signal of signals) {
+      const shown = signalValue(signal);
+      wrap.append(h("div", { class: "signal" }, [
+        h("h4", { text: signal.title || signal.id }),
+        h("p", { text: signal.summary || "" }),
+        shown ? h("p", { class: "signal-value", text: shown }) : null,
+        h("p", { class: "source-line", text: `Sikkerhed: ${signal.confidence || "ikke i kilden"}` }),
+      ]));
+    }
+    return card("Registerkryds", wrap);
+  }
+
+  function salesCard(sales) {
+    const response = sales.response || {};
+    const latest = response.latest_sale;
+    return card("Salg", h("div", { class: "facts" }, [
+      fact("Seneste pris", latest ? `${Number(latest.price_dkk).toLocaleString("da-DK")} kr.` : "Ikke i kilden"),
+      fact("Dato", latest ? formatDate(latest.date) : "Ikke i kilden"),
+      fact("Boligareal", response.address && response.address.living_area_m2 != null ? `${response.address.living_area_m2} m²` : "Ikke i kilden"),
+      fact("BFE", sourcedDisplay(sales.bfe_numbers)),
+      fact("Ejendomsnummer", sourcedDisplay(sales.property_number)),
+      fact("Koordinat", sourcedDisplay(sales.coordinates), true),
+    ]));
+  }
+
+  function planningCard(planning) {
+    const areas = planning.plan_areas || [];
+    const body = h("div", {});
+    body.append(h("p", { text: planning.detail || (planning.status === "ok" ? "Plandata svarede." : planning.status) }));
+    if (areas.length) {
+      body.append(h("ul", {}, areas.slice(0, 8).map((area) => h("li", {
+        text: `${area.kind}: ${sourcedDisplay(area.name)}`,
+      }))));
+    }
+    return card("Plan", body);
+  }
+
+  function cadastreCard(cadastre) {
+    const prop = cadastre.property;
+    if (!prop) {
+      return card("Matrikel og BBR", h("p", { text: cadastre.detail || "Ingen matrikel er knyttet til adressen." }));
+    }
+    return card("Matrikel og BBR", h("div", { class: "facts" }, [
+      fact("BFE", sourcedDisplay(prop.bfe_nummer)),
+      fact("Grundareal", sourcedDisplay(prop.plot_area_m2)),
+      fact("Etageareal", sourcedDisplay(prop.existing_floor_area_m2)),
+      fact("Zone", sourcedDisplay(prop.zone)),
+    ]));
+  }
+
+  function renderDossier(outcome) {
+    const body = outcome.body || {};
+    const heading = h("div", { class: "title-block" }, [
+      h("h2", { text: body.address || "Ejendomsdossier" }),
+      h("p", { class: "note", text: body.disclaimer || "" }),
+    ]);
+    const cards = h("div", { class: "overview" });
+    cards.append(ownerInfoCard(body.owners || []));
+    cards.append(signalsCard(body.signals || []));
+    if (body.sales && body.sales.response) cards.append(salesCard(body.sales));
+    if (body.planning) cards.append(planningCard(body.planning));
+    if (body.cadastre) cards.append(cadastreCard(body.cadastre));
+    const record = body.tingbog && body.tingbog.property;
+    if (record) {
+      cards.append(
+        propertyCard(record),
+        valuationCard(record.valuation),
+        mortgagesCard(record.mortgages),
+        easementsCard(record.easements),
+      );
+    } else if (body.tingbog && body.tingbog.detail) {
+      cards.append(card("Tingbog", h("p", { text: body.tingbog.detail })));
+    }
+    show(shell(outcome, heading, cards, null), body.address || "Ejendomsdossier");
+  }
+
   async function runLookup(rawQuery, register) {
     const query = String(rawQuery || "").trim();
     if (!query) {
@@ -884,7 +1064,7 @@
     const outcome = await send(buildUrl(lookupPath(chosen), {
       q: query,
       raw: includeRaw() ? "true" : null,
-    }), "lookup");
+    }), chosen === "dossier" ? "dossier" : "lookup");
     if (!outcome) return;
     if (outcome.status === 409) {
       const searchOutcome = await send(buildUrl(searchPath(chosen), { q: query }), "search");
@@ -894,6 +1074,10 @@
     }
     if (!outcome.ok) {
       renderError(outcome, { register: chosen });
+      return;
+    }
+    if (chosen === "dossier") {
+      renderDossier(outcome);
       return;
     }
     renderRecord(outcome);

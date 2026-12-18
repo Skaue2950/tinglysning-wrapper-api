@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#1d4534">
-  <meta name="description" content="Prøv opslag i Tingbogen og Andelsboligbogen via tinglysning-API'et.">
+  <meta name="description" content="Prøv opslag i Tingbogen, Andelsboligbogen og ejendomsdossieret.">
   <title>Tinglysning — prøv opslag</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231d4534'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='Georgia,serif' font-size='16' fill='white'%3ET%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/app.css?v=1">
+  <link rel="stylesheet" href="/static/app.css?v=2">
 </head>
 <body>
   <a class="skip" href="#address">Spring til søgning</a>
@@ -26,7 +26,7 @@
     <main>
       <div class="intro">
         <h1>Slå en adresse op</h1>
-        <p class="lede">Søg i Tingbogen eller Andelsboligbogen. Skriver du kun et gadenavn, viser vi de matchende adresser, så du kan åbne den fulde post.</p>
+        <p class="lede">Søg i Tingbogen eller Andelsboligbogen, eller hent et ejendomsdossier der samler tingbog, salg, plan og matrikel for én adresse. Skriver du kun et gadenavn, viser vi de matchende adresser.</p>
       </div>
 
       <noscript class="noscript">
@@ -45,6 +45,10 @@
             <label class="segment-option">
               <input type="radio" name="register" value="andel">
               <span>Andelsboligbog</span>
+            </label>
+            <label class="segment-option">
+              <input type="radio" name="register" value="dossier">
+              <span>Ejendomsdossier</span>
             </label>
           </fieldset>
 
@@ -71,6 +75,10 @@
             <span class="example-kicker">Andelsboligbog</span>
             <span class="example-address">Vesterbrogade 50, 1. tv, 1620 København V</span>
           </button>
+          <button type="button" class="example" data-register="dossier" data-query="Østre Pennehavevej 21, 2960 Rungsted Kyst">
+            <span class="example-kicker">Dossier</span>
+            <span class="example-address">Østre Pennehavevej 21, 2960 Rungsted Kyst</span>
+          </button>
           <button type="button" class="example is-active" data-register="tingbog" data-query="Østre Pennehavevej">
             <span class="example-kicker">Tingbog · flere adresser</span>
             <span class="example-address">Østre Pennehavevej</span>
@@ -83,10 +91,10 @@
     </main>
 
     <footer class="footer">
-      <p>Offentlige data fra tinglysning.dk. Prøvesiden viser det normaliserede API-svar.</p>
+      <p>Offentlige data fra tinglysning.dk, Boligsiden, Plandata og, for selskaber, CVR. Opslag på sociale medier indgår ikke.</p>
       <p><a href="/docs">Åbn API-dokumentationen</a></p>
     </footer>
   </div>
-  <script src="/static/app.js?v=1" defer></script>
+  <script src="/static/app.js?v=2" defer></script>
 </body>
 </html>

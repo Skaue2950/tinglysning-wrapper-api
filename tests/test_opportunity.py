@@ -548,3 +548,140 @@ def test_commercial_provider_is_optional_and_does_not_replace_public_area():
     assert prop.commercial_plot_area_m2.value == 99999
     assert prop.commercial_plot_area_m2.source == "example-commercial"
     assert prop.existing_floor_area_m2.value == 0
+
+
+def test_bbr_request_uses_the_documented_25832_bbox_without_a_degree_srs():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["params"] = dict(request.url.params)
+        return httpx.Response(200, json={"type": "FeatureCollection", "features": [], "numberMatched": "0"})
+
+    client = DatafordelerClient(api_key="secret-key", user_agent="test", http=httpx.Client(transport=httpx.MockTransport(handler)))
+    page = client.buildings((720163.4, 6198325.6, 721300.2, 6200614.8), 20)
+    client.close()
+    params = seen["params"]
+    assert params["typeName"] == "bygning_current"
+    assert params["version"] == "2.0.0"
+    assert params["outputFormat"] == "application/json"
+    assert "srsName" not in params
+    assert params["bbox"] == "720163,6198326,721300,6200615"
+    assert "EPSG" not in params["bbox"]
+    assert params["apikey"] == "secret-key"
+    assert page.status == "ok"
+    assert page.matched == 0
+    assert "secret-key" not in (page.detail or "")
+
+
+def test_matrikel_request_uses_the_documented_urn_and_gml_still_yields_a_parcel():
+    gml = """<?xml version="1.0" encoding="UTF-8"?>
+    <wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:mat="https://data.gov.dk/mat" numberMatched="1">
+      <wfs:member>
+        <mat:Jordstykke_Gaeldende gml:id="parcel.1">
+          <mat:matrikelnummer>10eo</mat:matrikelnummer>
+          <mat:ejerlavskode>130753</mat:ejerlavskode>
+          <mat:registreretAreal>1000</mat:registreretAreal>
+          <mat:BFEnummer>2382606</mat:BFEnummer>
+          <mat:geometri>
+            <gml:Polygon srsName="urn:ogc:def:crs:EPSG::25832">
+              <gml:exterior>
+                <gml:LinearRing>
+                  <gml:posList>720000 6198000 720100 6198000 720100 6198100 720000 6198100 720000 6198000</gml:posList>
+                </gml:LinearRing>
+              </gml:exterior>
+            </gml:Polygon>
+          </mat:geometri>
+        </mat:Jordstykke_Gaeldende>
+      </wfs:member>
+    </wfs:FeatureCollection>
+    """
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["params"] = dict(request.url.params)
+        return httpx.Response(200, text=gml, headers={"content-type": "application/gml+xml"})
+
+    client = DatafordelerClient(api_key="secret-key", user_agent="test", http=httpx.Client(transport=httpx.MockTransport(handler)))
+    page = client.parcels((720000, 6198000, 720100, 6198100), 5)
+    client.close()
+    assert seen["params"]["typeNames"] == "mat:Jordstykke_Gaeldende"
+    assert seen["params"]["srsName"] == "urn:ogc:def:crs:EPSG::25832"
+    assert seen["params"]["bbox"].endswith("urn:ogc:def:crs:EPSG::25832")
+    assert page.status == "ok"
+    assert page.matched == 1
+    assert page.features[0].properties["matrikelnummer"] == "10eo"
+    assert page.features[0].properties["BFEnummer"] == "2382606"
+    assert page.features[0].geometry["type"] == "Polygon"
+
+
+def test_rejected_key_mentions_propagation_without_echoing_the_key():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, text='{"message":"Unrecognized Authentication key. Allow at least 15 minutes. apikey=secret-key"}')
+
+    client = DatafordelerClient(api_key="secret-key", user_agent="test", http=httpx.Client(transport=httpx.MockTransport(handler)))
+    page = client.parcels((720000, 6198000, 720100, 6198100), 5)
+    client.close()
+    assert page.status == "unauthorized"
+    assert page.features == []
+    assert "secret-key" not in (page.detail or "")
+    assert "15 minutes" in (page.detail or "")
+
+
+def test_opfoert_counts_as_floor_area_and_historisk_does_not_become_zero():
+    frame = _cover(
+        "plandata_kommuneplanramme",
+        "Plandata.dk WFS municipal",
+        {"planid": 1, "plannavn": "Bolig", "anvgen": 11, "fzone": 1, "bebygpct": 40, "bebygpctaf": 3, "komnr": 223},
+    )
+    zone = _cover("plandata_zonekort", "Plandata.dk WFS zone", {"planid": 3, "zone": 1, "zonestatus": "Byzone", "komnr": 223})
+    geometry = {"type": "Polygon", "coordinates": [_ring(12.502, 55.802, 12.508, 55.808)]}
+
+    def run(status):
+        parcels = CadastrePage(
+            source_id="datafordeler_matrikel",
+            status="ok",
+            documentation_url="https://datafordeler.dk/mat",
+            licence="CC BY 4.0",
+            retrieved_at="2026-12-18T18:00:00Z",
+            features=[
+                CadastreFeature(
+                    feature_id="parcel-1",
+                    properties={"BFEnummer": 7, "matrikelnummer": "1a", "registreretAreal": 1000, "faelleslod": False},
+                    geometry=geometry,
+                    retrieved_at="2026-12-18T18:00:00Z",
+                    source="Matriklen2 WFS",
+                    source_url="https://wfs.datafordeler.dk/mat",
+                )
+            ],
+        )
+        buildings = CadastrePage(
+            source_id="datafordeler_bbr",
+            status="ok",
+            documentation_url="https://datafordeler.dk/bbr",
+            licence="BBR terms",
+            retrieved_at="2026-12-18T18:00:01Z",
+            features=[
+                CadastreFeature(
+                    feature_id="building-1",
+                    properties={"status": status, "byg038SamletBygningsareal": 200},
+                    geometry={"type": "Point", "coordinates": [12.505, 55.805]},
+                    retrieved_at="2026-12-18T18:00:01Z",
+                    source="BBR WFS bygning_current",
+                    source_url="https://wfs.datafordeler.dk/bbr",
+                )
+            ],
+            matched=1,
+        )
+        service = _service(
+            FakePlandata(_page("plandata_kommuneplanramme", [frame]), _page("plandata_lokalplan", []), _page("plandata_zonekort", [zone])),
+            FakeCadastre(parcels, buildings, configured=True),
+        )
+        return service.search(**WINDOW, limit=10, opportunity="all", include_geometry=False).properties[0]
+
+    built = run("6")
+    assert built.existing_floor_area_m2.value == 200
+    assert built.building_rights.potential is True
+    historic = run("Historisk")
+    assert historic.existing_floor_area_m2.value is None
+    assert historic.building_rights.potential is None
+    assert historic.building_rights.results["residual_floor_m2"].value is None
