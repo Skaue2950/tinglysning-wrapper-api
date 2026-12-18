@@ -41,3 +41,8 @@ class UpstreamError(TinglysningError):
 class AltchaError(TinglysningError):
     code = "altcha_error"
     status_code = 502
+
+
+class InvalidRequest(TinglysningError):
+    code = "invalid_request"
+    status_code = 422
