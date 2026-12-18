@@ -53,15 +53,26 @@ class Selection:
     matches: list[dict[str, Any]] = field(default_factory=list)
 
 
+@dataclass
+class SalesRecord:
+    """Normalised sales plus the upstream address object they were read from."""
+
+    response: SalesResponse
+    payload: dict[str, Any]
+
+
 class SalesService:
     def __init__(self, client: Any):
         self.client = client
 
     def get_sales(self, query: str, *, include_raw: bool = False) -> SalesResponse:
+        return self.get_record(query, include_raw=include_raw).response
+
+    def get_record(self, query: str, *, include_raw: bool = False) -> SalesRecord:
         text = query.strip()
         if _is_uuid(text):
             detail = self.client.get_address(text)
-            return build_sales_response(text, detail, include_raw=include_raw)
+            return SalesRecord(build_sales_response(text, detail, include_raw=include_raw), detail)
 
         parsed = parse_address_query(text)
         if not parsed.street:
@@ -76,7 +87,7 @@ class SalesService:
             if not address_id:
                 raise UpstreamError("Boligsiden address was missing an addressID")
             detail = self.client.get_address(str(address_id))
-            return build_sales_response(text, detail, include_raw=include_raw)
+            return SalesRecord(build_sales_response(text, detail, include_raw=include_raw), detail)
         if len(selection.matches) > 1 or (truncated and selection.matches):
             count = len(selection.matches)
             raise AmbiguousAddress(_ambiguous_message(count), _candidates(selection.matches))

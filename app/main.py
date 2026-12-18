@@ -19,6 +19,8 @@ from fastapi.staticfiles import StaticFiles
 from app import __version__
 from app.boligsiden import BoligsidenClient
 from app.client import TinglysningClient
+from app.cvr import CvrClient
+from app.dossier import DossierResponse, DossierService
 from app.errors import AmbiguousAddress, TinglysningError
 from app.models import LookupResponse, PropertyRecord, SalesResponse, SearchResponse, ShareLookupResponse, ShareRecord
 from app.opportunity.models import OpportunitySearchResponse, OpportunitySourcesResponse
@@ -50,6 +52,10 @@ That call does not use tinglysning.dk and does not need an API key.
 ``/api/opportunities/search`` is a separate on-demand search over Plandata
 and, when ``DATAFORDELER_API_KEY`` is set, Matriklen and BBR. Scores are
 estimates. Missing register values stay null.
+
+``GET /api/dossier`` reads those sources for one address and adds the public
+tingbog and Boligsiden sales. Company owners are looked up in the public CVR
+API. Private owners are not. Social-media profiles are not collected.
 """
 
 
@@ -57,6 +63,7 @@ def create_app(
     client: TinglysningClient | None = None,
     sales: Any | None = None,
     opportunity: OpportunityService | None = None,
+    dossier: DossierService | None = None,
 ) -> FastAPI:
     owns_client = client is None
     owns_sales = sales is None
@@ -66,6 +73,8 @@ def create_app(
     sales_service = SalesService(sales)
     owns_opportunity = opportunity is None
     opportunity = opportunity or OpportunityService.from_env()
+    owns_dossier = dossier is None
+    dossier = dossier or DossierService(service, sales_service, opportunity, CvrClient.from_env())
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -74,6 +83,8 @@ def create_app(
             app.state.client.close()
         if app.state.owns_opportunity:
             app.state.opportunity.close()
+        if app.state.owns_dossier:
+            app.state.dossier.close()
         if app.state.owns_sales:
             app.state.sales_client.close()
 
@@ -86,10 +97,12 @@ def create_app(
     app.state.client = client
     app.state.service = service
     app.state.opportunity = opportunity
+    app.state.dossier = dossier
     app.state.sales_client = sales
     app.state.sales = sales_service
     app.state.owns_client = owns_client
     app.state.owns_opportunity = owns_opportunity
+    app.state.owns_dossier = owns_dossier
     app.state.owns_sales = owns_sales
 
     @app.exception_handler(AmbiguousAddress)
@@ -247,6 +260,22 @@ def create_app(
             opportunity=opportunity,
             include_geometry=include_geometry,
         )
+
+    @app.get("/api/dossier", response_model=DossierResponse, response_model_exclude_unset=True, tags=["dossier"])
+    def property_dossier(
+        q: str = Query(..., min_length=1, max_length=300, description="Free-form Danish address."),
+        raw: bool = Query(False, description="Include upstream JSON on the tingbog and Boligsiden sections."),
+    ) -> DossierResponse:
+        """One address across Tingbogen, Boligsiden, Plandata and, with a key, Matriklen and BBR.
+
+        Company owners from the public tingbog are looked up in CVR API.
+        A private owner is returned with name and share only. CVR is not
+        queried for that person. Social-media profiles are not collected.
+        Ejerfortegnelsen is not queried. A source that fails stays in its
+        section; the other sections are still returned. A street with no
+        house number is 409. Scores are estimates.
+        """
+        return app.state.dossier.build(q, include_raw=raw)
 
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
     return app

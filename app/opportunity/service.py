@@ -26,6 +26,8 @@ from app.opportunity.geo import (
     forward,
     geometry_inside_bbox,
     interior_point,
+    inverse,
+    point_buffer_bbox,
     point_in_polygons,
     polygon_area_m2,
     polygons_from_geojson,
@@ -45,6 +47,12 @@ from app.opportunity.models import (
 from app.opportunity.plandata import DOC_URL, LICENCE, FeaturePage, MapFeature, PlandataClient
 from app.opportunity.scoring import BuildingRights, Subdivision, building_rights, subdivision
 
+BFE_MISSING = (
+    "Jordstykke_Gaeldende did not include BFEnummer, bfeNummer or samletFastEjendomBFEnummer. "
+    "samletFastEjendomLokalId is a local identifier, not a BFE number, and is not copied here. "
+    "SamletFastEjendom's published attribute list does not give a BFE field that can be joined from that local id."
+)
+
 DISCLAIMER = (
     "Building-rights and subdivision figures are estimates from the inputs shown on each row. "
     "They are not a determination of building rights and they are not permission to build or subdivide. "
@@ -52,6 +60,25 @@ DISCLAIMER = (
 )
 
 USER_AGENT = "tinglysning-api/1.1 (public planning lookup)"
+
+
+@dataclass
+class PointSurvey:
+    """One address point joined to the plans and parcels that contain it."""
+
+    bbox: dict[str, float]
+    retrieved_at: str
+    sources: list[SourceStatus]
+    plan_areas: list[PlanArea]
+    properties: list[PropertyOpportunity]
+    selected: PropertyOpportunity | None
+    selection_note: str | None
+    planning_status: str
+    planning_detail: str | None
+    parcel_status: str
+    parcel_detail: str | None
+    building_status: str
+    building_detail: str | None
 
 
 @dataclass(frozen=True)
@@ -280,6 +307,156 @@ class OpportunityService:
         if any(source.status == "ok" and source.id.startswith("plandata") for source in sources):
             self.cache.set(cache_key, response.model_dump())
         return response
+
+    def survey_point(
+        self,
+        lon: float,
+        lat: float,
+        *,
+        bfe_numbers: list[int] | None = None,
+        matrikelnumre: list[str] | None = None,
+    ) -> PointSurvey:
+        """Read the plans and the parcel that contain one WGS84 point.
+
+        Matriklen is queried in a 200 m box so the address point can be matched
+        to a parcel. BBR is then queried on that parcel's own box when the box
+        stays under the area cap, because a building outside the first 200 m
+        would otherwise be missing and the floor area would be left empty.
+        A Plandata failure is returned on the survey. It does not raise.
+        """
+        west, south, east, north = point_buffer_bbox(lon, lat, 200)
+        self._validate(west, south, east, north)
+        observed = _now()
+        projected = _projected_box(west, south, east, north)
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            jobs = {
+                "frames": pool.submit(self._safe, self.plandata.municipal_frames, projected, 30, None),
+                "local": pool.submit(self._safe, self.plandata.local_subareas, projected, 30, None),
+                "zones": pool.submit(self._safe, self.plandata.zones, projected, 30),
+                "parcels": pool.submit(self.cadastre.parcels, projected, 80),
+                "commercial": pool.submit(self.commercial.search, west, south, east, north, 20),
+            }
+            frames = jobs["frames"].result()
+            local = jobs["local"].result()
+            zones = jobs["zones"].result()
+            parcels = jobs["parcels"].result()
+            commercial = jobs["commercial"].result()
+        for page in (frames, local, zones):
+            if isinstance(page, FeaturePage):
+                _stamp(page, observed)
+        containing = _features_containing(parcels.features, lon, lat) if isinstance(parcels, CadastrePage) and parcels.status == "ok" else []
+        building_box = projected
+        building_window = (west, south, east, north)
+        parcel_window_note = None
+        # Score only the parcels that contain the address. A result limit must
+        # not drop the matching parcel in favour of whichever features the WFS
+        # returned first.
+        parcel_page_for_score = parcels if isinstance(parcels, CadastrePage) else CadastrePage("datafordeler_matrikel", "error", "", "")
+        if isinstance(parcels, CadastrePage) and parcels.status == "ok":
+            parcel_page_for_score = CadastrePage(
+                source_id=parcels.source_id,
+                status=parcels.status,
+                documentation_url=parcels.documentation_url,
+                licence=parcels.licence,
+                retrieved_at=parcels.retrieved_at,
+                features=containing,
+                matched=parcels.matched,
+                truncated=parcels.truncated,
+                detail=parcels.detail,
+            )
+        if containing:
+            parcel_box = _features_projected_bbox(containing)
+            if parcel_box is not None:
+                expanded = (parcel_box[0] - 30, parcel_box[1] - 30, parcel_box[2] + 30, parcel_box[3] + 30)
+                width = expanded[2] - expanded[0]
+                height = expanded[3] - expanded[1]
+                if width * height <= self.settings.max_area_m2:
+                    building_box = expanded
+                    building_window = _projected_box_to_lonlat(*expanded)
+                else:
+                    parcel_window_note = (
+                        "The parcel box is above the area cap, so BBR was read only for the 200 m address buffer. "
+                        "Floor area is not summed when the parcel continues outside that buffer."
+                    )
+        buildings = self.cadastre.buildings(building_box, 200)
+        frame_features = frames.features if isinstance(frames, FeaturePage) else []
+        local_features = local.features if isinstance(local, FeaturePage) else []
+        zone_features = zones.features if isinstance(zones, FeaturePage) else []
+        point = (lon, lat)
+        plan_areas = [
+            _plan_area(feature, False)
+            for feature in (
+                _containing(frame_features, point) + _containing(local_features, point) + _containing(zone_features, point)
+            )
+        ]
+        properties = _properties(
+            parcels=parcel_page_for_score,
+            buildings=buildings,
+            commercial=commercial,
+            frames=frame_features,
+            local=local_features,
+            zones=zone_features,
+            west=building_window[0],
+            south=building_window[1],
+            east=building_window[2],
+            north=building_window[3],
+            limit=max(len(containing), 1),
+            opportunity="all",
+            include_geometry=True,
+            observed=observed,
+        )
+        selected, selection_note = _select_property(properties, lon, lat, bfe_numbers or [], matrikelnumre or [])
+        if parcel_window_note and selected is not None and selected.existing_floor_area_m2.missing:
+            selection_note = " ".join(part for part in (selection_note, parcel_window_note) if part)
+        for item in properties:
+            item.geometry = None
+        for area in plan_areas:
+            area.geometry = None
+        plan_sources = [
+            _plan_status(frames, "plandata_kommuneplanramme"),
+            _plan_status(local, "plandata_lokalplan"),
+            _plan_status(zones, "plandata_zonekort"),
+        ]
+        plan_errors = [source for source in plan_sources if source.status == "error"]
+        if plan_sources and len(plan_errors) == len(plan_sources):
+            planning_status = "error"
+            planning_detail = "; ".join(f"{source.id}: {source.detail}" for source in plan_errors)
+        elif plan_errors:
+            planning_status = "ok"
+            planning_detail = "Some plan layers failed. " + "; ".join(f"{source.id}: {source.detail}" for source in plan_errors)
+        elif not plan_areas:
+            planning_status = "ok"
+            planning_detail = "No plan polygon in the address buffer contains this point."
+        else:
+            planning_status = "ok"
+            planning_detail = None
+        parcel_page = parcels if isinstance(parcels, CadastrePage) else CadastrePage("datafordeler_matrikel", "error", "", "", detail="Matriklen did not return a page.")
+        if parcel_page.status == "ok" and selected is None:
+            parcel_status = "not_found"
+            parcel_detail = selection_note or "No parcel polygon contains the address point. A neighbouring parcel was not used."
+        else:
+            parcel_status = parcel_page.status
+            parcel_detail = parcel_page.detail
+        return PointSurvey(
+            bbox={"west": west, "south": south, "east": east, "north": north, "crs": "EPSG:4326"},
+            retrieved_at=observed,
+            sources=[
+                *plan_sources,
+                _cadastre_status(parcel_page),
+                _cadastre_status(buildings),
+                _commercial_status(commercial),
+            ],
+            plan_areas=plan_areas,
+            properties=properties,
+            selected=selected,
+            selection_note=selection_note,
+            planning_status=planning_status,
+            planning_detail=planning_detail,
+            parcel_status=parcel_status,
+            parcel_detail=parcel_detail,
+            building_status=buildings.status,
+            building_detail=buildings.detail,
+        )
 
     def _validate(self, west: float, south: float, east: float, north: float) -> None:
         if not (west < east and south < north):
@@ -652,7 +829,7 @@ def _one_property(
     commercial_source = commercial_members[0] if commercial_members else None
     return PropertyOpportunity(
         id=key,
-        bfe_nummer=_from_member(bfe, plot_source, missing_reason="No BFE number was present on the cadastre feature."),
+        bfe_nummer=_from_member(bfe, plot_source, missing_reason=BFE_MISSING),
         plot_area_m2=_from_member(plot_area, plot_source, unit="m2", missing_reason="registreretAreal was missing on at least one joined parcel, so the areas were not summed.", confidence="derived" if plot_area is not None and len(base) > 1 else "reported"),
         existing_floor_area_m2=_floor_sourced(floor_area, floor_reason, buildings),
         cadastral_parcels=[_parcel(member) for member in base],
@@ -732,13 +909,29 @@ def _floor_area(polygons, building_points, buildings: CadastrePage, west, south,
     for point, area, status, _source, _url, _when in building_points:
         if point_in_polygons(point[0], point[1], polygons):
             inside.append((area, status))
-    if any(status is None or area is None for area, status in inside):
-        return None, "A building point inside the parcel has no status or no byg038SamletBygningsareal. Floor area is not summed from a partial set."
-    current = [area for area, status in inside if _gaeldende(status)]
-    other = [status for _area, status in inside if not _gaeldende(status)]
-    if other and not current and any(status is None for status in other):
-        return None, "Building status was not the text 'Gældende', and no current floor area could be selected."
-    return sum(current), None
+    if not inside:
+        return 0, None
+    existing_areas = []
+    existing_missing_area = False
+    for area, status in inside:
+        kind = _building_status(status)
+        if kind != "existing":
+            continue
+        if area is None:
+            existing_missing_area = True
+        else:
+            existing_areas.append(area)
+    if existing_missing_area:
+        return None, (
+            "An Opført or Gældende building inside the parcel has no byg038SamletBygningsareal. "
+            "Floor area is not summed from a partial set and is not assumed to be zero."
+        )
+    if not existing_areas:
+        return None, (
+            "No building inside the parcel is Opført (6) or Gældende (7) with byg038SamletBygningsareal. "
+            "Other lifecycle statuses are not counted, and floor area is not assumed to be zero."
+        )
+    return sum(existing_areas), None
 
 
 def _building_points(page: CadastrePage):
@@ -764,17 +957,56 @@ def _feature_point(geometry: dict[str, Any] | None, properties: dict[str, Any]):
         coords = raw.get("coordinates")
         if isinstance(coords, (list, tuple)) and len(coords) >= 2:
             return to_projected(float(coords[0]), float(coords[1]))
+    if isinstance(raw, (list, tuple)) and len(raw) >= 2 and not isinstance(raw[0], (list, tuple, dict)):
+        return to_projected(float(raw[0]), float(raw[1]))
     if isinstance(raw, str):
         numbers = [float(item) for item in __import__("re").findall(r"-?\d+(?:\.\d+)?", raw)]
         if len(numbers) >= 2:
             return to_projected(numbers[0], numbers[1])
+    polygons = polygons_from_geojson(geometry)
+    if polygons:
+        point = interior_point(polygons)
+        if point is not None:
+            return to_projected(point[0], point[1])
     return None
 
 
-def _gaeldende(status: str | None) -> bool:
+# BBR lifecycle on bygning_current. The WFS guide says _current also contains
+# historical and shelved objects, and that status is the lifecycle to filter.
+# D0180 lists 6 as Opført and 7 as Gældende. Both count as existing floor area.
+# Any other known lifecycle is excluded. An unknown value is not treated as zero.
+_EXISTING_BUILDING_STATUS = {"gældende", "gaeldende", "opført", "opfoert", "6", "7"}
+_EXCLUDED_BUILDING_STATUS = {
+    "1", "start",
+    "2", "projekteret",
+    "3", "under opførsel", "under opforsel", "under opførelse", "under opfoerelse",
+    "4", "sagsgrund",
+    "5", "oprettet",
+    "8", "godkendt",
+    "9", "afsluttet",
+    "10", "historisk",
+    "11", "fejlregistreret",
+    "12", "midlertidig afsluttet",
+    "13", "delvis afsluttet",
+    "14", "henlagt",
+    "19", "foreløbig", "foreloebig",
+}
+
+
+def _building_status(status: str | None) -> str:
     if status is None:
-        return False
-    return status.strip().casefold() in {"gældende", "gaeldende"}
+        return "missing"
+    text = " ".join(status.strip().casefold().replace("(", " ").replace(")", " ").split())
+    if text in _EXISTING_BUILDING_STATUS:
+        return "existing"
+    if text in _EXCLUDED_BUILDING_STATUS:
+        return "excluded"
+    head = text.split(" ", 1)[0].strip(".")
+    if head in _EXISTING_BUILDING_STATUS:
+        return "existing"
+    if head in _EXCLUDED_BUILDING_STATUS:
+        return "excluded"
+    return "unknown"
 
 
 def _percentage(frame: MapFeature | None, local_plan: MapFeature | None) -> tuple[float | None, int | None, str | None, str | None]:
@@ -846,7 +1078,7 @@ def _floor_sourced(floor_area: int | None, reason: str | None, buildings: Cadast
     return SourcedValue(
         value=floor_area,
         unit="m2",
-        source="BBR WFS bygning_current, field byg038SamletBygningsareal, summed for status Gældende",
+        source="BBR WFS bygning_current, field byg038SamletBygningsareal, summed for status Opført or Gældende",
         source_url=buildings.features[0].source_url if buildings.features else "https://wfs.datafordeler.dk/BBR/BBR_WFS/1.0.0/WFS",
         retrieved_at=buildings.retrieved_at or _now(),
         confidence="derived",
@@ -893,7 +1125,7 @@ def _parcel(member: _Member) -> CadastralParcel:
         ejerlav_code=_from_member(member.ejerlav_code, member, missing_reason="ejerlavskode was not on the feature."),
         ejerlav_name=_from_member(member.ejerlav_name, member, missing_reason="ejerlavsnavn was not on the feature."),
         registered_area_m2=_from_member(member.area_m2, member, unit="m2", missing_reason="registreretAreal was not on the feature."),
-        bfe_nummer=_from_member(member.bfe, member, missing_reason="No BFE field was present on the feature."),
+        bfe_nummer=_from_member(member.bfe, member, missing_reason=BFE_MISSING),
         faelleslod=_from_member(member.faelleslod, member, missing_reason="faelleslod was not on the feature."),
     )
 
@@ -1003,3 +1235,77 @@ def _text(value: Any) -> str | None:
         return None
     text = str(value).strip()
     return text or None
+
+
+def _projected_box(west: float, south: float, east: float, north: float) -> tuple[float, float, float, float]:
+    sw = forward(west, south)
+    ne = forward(east, north)
+    return (min(sw[0], ne[0]), min(sw[1], ne[1]), max(sw[0], ne[0]), max(sw[1], ne[1]))
+
+
+def _projected_box_to_lonlat(minx: float, miny: float, maxx: float, maxy: float) -> tuple[float, float, float, float]:
+    corners = [inverse(minx, miny), inverse(maxx, miny), inverse(maxx, maxy), inverse(minx, maxy)]
+    lons = [lon for lon, _lat in corners]
+    lats = [lat for _lon, lat in corners]
+    return min(lons), min(lats), max(lons), max(lats)
+
+
+def _features_containing(features: list, lon: float, lat: float) -> list:
+    hits = []
+    for feature in features:
+        polygons = polygons_from_geojson(feature.geometry)
+        if polygons and point_in_polygons(lon, lat, polygons):
+            hits.append(feature)
+    return hits
+
+
+def _features_projected_bbox(features: list) -> tuple[float, float, float, float] | None:
+    xs: list[float] = []
+    ys: list[float] = []
+    for feature in features:
+        for rings in polygons_from_geojson(feature.geometry):
+            for x, y in rings[0]:
+                xs.append(x)
+                ys.append(y)
+    if not xs:
+        return None
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _property_contains(candidate: PropertyOpportunity, lon: float, lat: float) -> bool:
+    if not candidate.geometry:
+        return False
+    polygons = polygons_from_geojson(candidate.geometry)
+    return bool(polygons) and point_in_polygons(lon, lat, polygons)
+
+
+def _select_property(
+    properties: list[PropertyOpportunity],
+    lon: float,
+    lat: float,
+    bfe_numbers: list[int],
+    matrikelnumre: list[str],
+) -> tuple[PropertyOpportunity | None, str | None]:
+    pool = [item for item in properties if _property_contains(item, lon, lat)]
+    if not pool:
+        return None, "No parcel polygon contains the address point. A neighbouring parcel was not used."
+    # A missing cadastre BFE is not a mismatch. Boligsiden's BFE is only used
+    # when the parcel itself carries a BFE number.
+    if bfe_numbers and any(item.bfe_nummer.value is not None for item in pool):
+        matched = [item for item in pool if item.bfe_nummer.value in set(bfe_numbers)]
+        if not matched:
+            return None, "No parcel at the address point has the BFE number from Boligsiden. A neighbouring parcel was not used."
+        pool = matched
+    wanted = {item.casefold() for item in matrikelnumre if item}
+    if wanted:
+        matched = []
+        for item in pool:
+            numbers = {(parcel.matrikelnummer.value or "").casefold() for parcel in item.cadastral_parcels}
+            if numbers & wanted:
+                matched.append(item)
+        if not matched:
+            return None, "No parcel at the address point has the Tingbog matrikelnummer. A neighbouring parcel was not used."
+        pool = matched
+    if len(pool) == 1:
+        return pool[0], None
+    return None, "More than one parcel contains the address point, and the registers do not identify a single one."

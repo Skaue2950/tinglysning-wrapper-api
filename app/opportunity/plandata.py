@@ -118,16 +118,38 @@ class PlandataClient:
             limit=limit,
         )
 
+    def _request_timeout(self) -> httpx.Timeout:
+        read = float(self.timeout)
+        connect = min(10.0, read)
+        return httpx.Timeout(connect=connect, read=read, write=read, pool=connect)
+
     def _get(self, params: dict[str, str]) -> dict[str, Any]:
-        try:
-            response = self._http.get(
-                self.base_url,
-                params=params,
-                headers={"User-Agent": self.user_agent, "Accept": "application/json, text/plain, */*"},
-                timeout=self.timeout,
+        # One retry covers a transient stall. A host that accepts TCP and then
+        # sends nothing still fails; the empty map is not filled in.
+        response = None
+        last_timeout: httpx.TimeoutException | None = None
+        for attempt in range(2):
+            try:
+                response = self._http.get(
+                    self.base_url,
+                    params=params,
+                    headers={"User-Agent": self.user_agent, "Accept": "application/json, text/plain, */*"},
+                    timeout=self._request_timeout(),
+                )
+                last_timeout = None
+                break
+            except httpx.TimeoutException as exc:
+                last_timeout = exc
+                if attempt == 0:
+                    continue
+            except httpx.HTTPError as exc:
+                raise UpstreamError(f"Plandata.dk WFS request failed: {exc.__class__.__name__}") from exc
+        if last_timeout is not None or response is None:
+            kind = last_timeout.__class__.__name__ if last_timeout is not None else "Timeout"
+            raise UpstreamError(
+                f"Plandata.dk WFS timed out ({kind}) at {self.base_url}. "
+                "The documented GetFeature request was sent twice. No plan features were substituted."
             )
-        except httpx.HTTPError as exc:
-            raise UpstreamError(f"Plandata.dk WFS request failed: {exc.__class__.__name__}") from exc
         if response.status_code != 200:
             raise UpstreamError(f"Plandata.dk WFS returned HTTP {response.status_code}.")
         try:

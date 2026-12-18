@@ -93,6 +93,9 @@ Nothing is required. All of these are optional:
 | `DATAFORDELER_MAT_TYPENAME` | `mat:Jordstykke_Gaeldende` | Matrikel layer |
 | `DATAFORDELER_BBR_WFS_URL` | BBR entity WFS URL in the investigation note | Override if Datafordeler changes the path |
 | `DATAFORDELER_BBR_TYPENAME` | `bygning_current` | BBR layer |
+| `CVR_API_URL` | `https://cvrapi.dk/api` | Public CVR lookup used only for company owners in `/api/dossier` |
+| `CVR_USER_AGENT` | a project identifier | Required by CVR API. A generic browser agent is rejected |
+| `CVR_TIMEOUT` | `20` | Seconds per CVR call |
 | `COMMERCIAL_PROVIDER_URL` | unset | Optional. Unset means no commercial call |
 | `COMMERCIAL_PROVIDER_API_KEY` | unset | Sent only to that provider, as a bearer token |
 | `COMMERCIAL_PROVIDER_NAME` | `commercial` | Source name stored on commercial values |
@@ -288,7 +291,9 @@ Plandata receives the window as a CQL `BBOX` in EPSG:25832. `building_rights` al
 
 Every value has `source`, `retrieved_at` and `confidence`. `confidence: "missing"` with `value: null` means the register response did not include it. `building_rights` and `subdivision` are estimates. `potential: true` means the arithmetic in `method` came out positive. It is not a building permit and not a subdivision permit.
 
-Without `DATAFORDELER_API_KEY`, `properties` is empty and the Matrikel and BBR sources are `credentials_required`. Plan areas are still returned. With a key, parcels from `mat:Jordstykke_Gaeldende` are grouped on BFE when that field is present (`BFEnummer`, `bfeNummer` or `samletFastEjendomBFEnummer`). BBR buildings are joined by point-in-polygon, and only rows whose `status` is the text `Gældende` contribute `byg038SamletBygningsareal`. That BBR field excludes basement and roof floor.
+Without `DATAFORDELER_API_KEY`, `properties` is empty and the Matrikel and BBR sources are `credentials_required`. Plan areas are still returned. With a key, parcels from `mat:Jordstykke_Gaeldende` are grouped on BFE when that field is present (`BFEnummer`, `bfeNummer` or `samletFastEjendomBFEnummer`). The Matriklen request uses `srsName=urn:ogc:def:crs:EPSG::25832`, a bbox in that CRS, and `outputFormat=gml32`. GetCapabilities on Matriklen2 lists only `gml32` and `application/gml+xml; version=3.2`; `application/json` is HTTP 400. Positions are read as easting/northing. A northing/easting pair is swapped before the point-in-polygon test. The BBR request uses `typeName=bygning_current`, `outputFormat=application/json`, and a bare EPSG:25832 bbox, and does not send `srsName`.
+
+Matriklen and BBR pages follow WFS `startIndex` until `numberMatched` is reached, so a full window is scored before `limit` chooses which properties to return. `byg038SamletBygningsareal` is summed for lifecycle status Opført (6) or Gældende (7). A demolished, planned or other non-existing building does not clear that sum, and a missing area is not stored as zero. An Opført or Gældende building with no area leaves the parcel floor area empty. `Jordstykke_Gaeldende` does not include `BFEnummer`. `samletFastEjendomLokalId` is a local id and is not reported as a BFE number. A new Datafordeler key can be rejected for at least 15 minutes; that rejection is returned as `unauthorized` and is not replaced with parcels.
 
 An optional commercial provider is used only when both `COMMERCIAL_PROVIDER_URL` and `COMMERCIAL_PROVIDER_API_KEY` are set. It must return JSON `{"parcels": [...]}` from `GET {url}/parcels`. Its numbers stay under its own source name and do not replace Matrikel areas.
 
@@ -305,6 +310,34 @@ curl -sS --get http://127.0.0.1:8000/api/opportunities/search \
 ### `GET /api/opportunities/sources`
 
 Reports which sources this process will call. It does not contact them and does not reveal key values.
+
+### `GET /api/dossier?q=`
+
+Ejendomsdossier for one address. It calls the public tingbog and Boligsiden together, then uses Boligsiden's EPSG:4326 coordinate to read the Plandata polygons that contain the point. When `DATAFORDELER_API_KEY` is set, Matriklen is read in a 200 m box and BBR is read on the parcel that contains the point, so the floor-area sum is not limited to that first box. The parcel is kept only when it contains the address point and, when both sides exist, agrees with the tingbog matrikelnummer and the Boligsiden BFE. A neighbour is not substituted.
+
+`signals` is the cross-register part. Each signal is arithmetic on values the sources actually returned:
+
+- mortgage principals divided by the latest Boligsiden sale
+- that sale divided by the public ejendomsværdi
+- whether ejendomsnummer, matrikelnummer and BFE agree where both sources have them
+- BBR `byg038` minus Boligsiden living area, without copying one into the other
+- tingbog easement titles that mention bebyggelse, benyttelse, byggelinje or færdselsret
+- the same building-rights and subdivision estimates as the geographic search
+
+A missing input leaves the signal empty. The figures are estimates, not permits.
+
+`owners` is the Ejer card. Name and share come from the public tingbog, with source and retrieval time. A private person, including an estate (`Boet efter`), is not sent to CVR. A name with a legal form (ApS, A/S, forening, kommune, and the other forms in the client) is looked up at CVR API, which needs no account. The free tier is 50 lookups per IP per day. Terms: the data may be shown, and this API does not charge for the lookup. An exact normalised name is required. A different company is not used in its place. The card shows CVR number, status (ophørt, a bankruptcy flag, or the fact that neither was in the response), address, industry, the `protected` advertising flag, and the participants the response itself lists. `other_companies` are company names listed as owners of that company. They are CVR relations, not other properties. Production units are not listed as companies, and participants are not looked up again. Ejerfortegnelsen is not queried.
+
+Social-media profiles are not collected. The response says so on `sources` as `social_media` / `not_collected`, and the Danish test page says the same on the Ejer card. There is no social-media request.
+
+A street without a house number is 409. If both the tingbog and Boligsiden miss the address, the dossier is 404. If one source fails and the other answers, the dossier is 200 and the failed source keeps its status.
+
+```bash
+curl -sS --get http://127.0.0.1:8000/api/dossier \
+  --data-urlencode 'q=Østre Pennehavevej 21, 2960 Rungsted Kyst'
+```
+
+The test page calls the same route from the Ejendomsdossier choice.
 
 ## Errors
 

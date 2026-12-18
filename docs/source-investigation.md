@@ -6,7 +6,7 @@ The search does not keep a copy of Matriklen, BBR, DAR or the plan register. One
 
 ## What was called live
 
-From this environment, TLS to `geoserver.plandata.dk` (37.49.142.127) timed out during the handshake. A Chrome 110 TLS fingerprint (`curl_cffi`, the same approach Boligsiden needs) also timed out after 20 seconds, so the failure is not a client fingerprint. An in-process call on 18 December 2026 to `GET /api/opportunities/search` for the Hørsholm window returned HTTP 502 after each of the three Plandata layers failed with `ConnectTimeout`. The same URLs were fetched from another path and returned the JSON described below. `pytest` with `OPPORTUNITY_LIVE=1` calls the URLs from this process. The API still returns that upstream error. It does not replace it with an empty map or with sample plans.
+From this environment, TCP to `geoserver.plandata.dk` (37.49.142.127) and the preprod neighbour `37.49.142.126` connects, and then no bytes come back. That was checked again on the evening of 18 December 2026: a 47-byte HTTP request on port 80 and a TLS ClientHello on port 443 both received nothing, including with a reduced TCP MSS. `www.plandata.dk` itself answers over TLS. The documented WFS URL is still `https://geoserver.plandata.dk/geoserver/wfs`; there is no second production host on the WFS guide. A shorter connect timeout and one retry do not make that host reply. `GET /api/opportunities/search` returns HTTP 502 with that timeout. It does not replace it with an empty map or with sample plans. The same URLs were fetched from another path earlier the same day and returned the JSON described below.
 
 In-process, and successful: Matrikel WFS `GetCapabilities` with no key returned HTTP 401, and Bifrost `POST /search` with no key returned HTTP 401 `missing bearer credential`.
 
@@ -52,13 +52,13 @@ A building percentage is only turned into square metres when `bebygpctaf` is 2, 
 | Object type | https://grunddatamodel.datafordeler.dk/objekttypekatalog/Matrikel/Jordstykke.html |
 | Terms | https://gst.dk/data-og-kort/koeb-af-data-og-kort/koeb-af-matrikeldata-og-kort/vilkaar-for-brug-af-frie-geografiske-data-fra-geodatastyrelsen and https://datafordeler.dk/vejledning/brugervilkaar/ejendomsoplysninger-ebr-og-mat/ |
 | Endpoint | `https://wfs.datafordeler.dk/MATRIKLEN2/MatGaeldendeOgForeloebigWFS/1.0.0/WFS` |
-| Operation | WFS 2.0.0 `GetFeature`, `typeNames=mat:Jordstykke_Gaeldende`, `outputFormat=application/json`, bbox in EPSG:25832 as in the service-page example |
+| Operation | WFS 2.0.0 `GetFeature`, `typeNames=mat:Jordstykke_Gaeldende`, `outputFormat=gml32`, bbox in EPSG:25832 as in the service-page example. GetCapabilities lists only `gml32` and `application/gml+xml; version=3.2`. `application/json` is HTTP 400. |
 | Authentication | API key or OAuth. The service page shows `apikey=` on the URL and, on the older example, `username` and `password`. A user and an IT system are created in Datafordeler Administration. Webbruger/tjenestebruger access is described as being phased out at the end of 2026: https://datafordeler.dk/vejledning/brugeradgang/ |
 | Access check | `GET` the Matrikel entity WFS `GetCapabilities` with no key returned HTTP 401 and `WWW-Authenticate: Bearer`, empty body, on 18 December 2026. The same URL with `apikey=invalid-example` returned HTTP 401 and a problem JSON saying the key was not recognised. |
 | Licence | Geodatastyrelsen states that CC BY 4.0 applies to Matriklen (MAT) and Ejendomsbeliggenhedsregistret (EBR), and that the user may retrieve, share and adapt the data if Geodatastyrelsen is credited. CC BY 4.0 allows commercial use. Dataforsyningen’s terms (version 3.1, August 2024) list Geodatastyrelsen matrikel data under the same licence: https://dataforsyningen.dk/terms |
 | Rate limit | No requests-per-minute figure was found on the service pages. The map view is documented with a maximum bounding box of 10 km². WFS `count` is documented as 1–10000 on the entity WFS guide. This API stays under 4 km² and asks for at most 200 parcels. |
 | Geographic filter | Documented on the composed WFS (`BBOX` in EPSG:25832). Not executed, because no API key is available. |
-| BFE | The Jordstykke object links to SamletFastEjendom. A Datafordeler user story shows `BFEnummer` on the property and `samletFastEjendomBFEnummer` on the parcel: https://confluence.kds.dk/pages/viewpage.action?pageId=30511259 . The parser accepts `BFEnummer`, `bfeNummer` and `samletFastEjendomBFEnummer`. If none is present, BFE stays null and parcels are not merged. |
+| BFE | The Jordstykke object links to SamletFastEjendom. A user story shows `BFEnummer` on some views: https://confluence.kds.dk/pages/viewpage.action?pageId=30511259 . Live `Jordstykke_Gaeldende` GML includes `samletFastEjendomLokalId`, `id.lokalId`, `matrikelnummer`, `ejerlavskode` and `registreretAreal`, and does not include `BFEnummer`. The published SamletFastEjendom attribute list (https://grunddatamodel.datafordeler.dk/objekttypekatalog/Matrikel/SamletFastEjendom.html) does not name a BFE field that can be joined from that local id. The local id is not copied into `bfe_nummer`. The parser still accepts `BFEnummer`, `bfeNummer` and `samletFastEjendomBFEnummer` when a response actually contains one. |
 | Area | `registreretAreal` is the registered area in whole square metres. The object catalogue says it is not necessarily the geometric area. |
 | Limitation | The entity WFS for Jordstykke is documented as having no geometry. The composed `Jordstykke_Gaeldende` layer is the one whose example uses a bounding box, because it joins Jordstykke with Lodflade. That join was not seen live. REST for Matriklen2 is documented as closing on 15 January 2027 and is not called. Matriklen.dk forbids automated collection: https://www.matriklen.dk/data-og-vilkaar . It is not called. |
 
@@ -74,14 +74,14 @@ A building percentage is only turned into square metres when `bebygpctaf` is 2, 
 | Ejendomsrelation | https://grunddatamodel.datafordeler.dk/objekttypekatalog/Bygninger%20og%20boliger/Ejendomsrelation.html |
 | WFS guide | https://confluence.kds.dk/spaces/DML/pages/219514136/WFS+p%C3%A5+Datafordeleren |
 | Endpoint | `https://wfs.datafordeler.dk/BBR/BBR_WFS/1.0.0/WFS` |
-| Operation | WFS 2.0.0 `GetFeature`, `typeName=bygning_current`, `outputFormat=application/json`, bbox in EPSG:25832. The guide’s example is `tekniskanlaeg_current` with `bbox=minx,miny,maxx,maxy`. |
+| Operation | WFS 2.0.0 `GetFeature`, `typeName=bygning_current`, `outputFormat=application/json`, bbox in EPSG:25832 with no CRS suffix and no `srsName`. The guide’s example is `tekniskanlaeg_current` with `bbox=minx,miny,maxx,maxy`. `srsName=EPSG:4326` is not sent, because the bbox is in metres and the service default CRS is EPSG:25832. |
 | Authentication | API key or OAuth, same administration as Matriklen. The GraphQL page says security zone 0. `POST https://graphql.datafordeler.dk/BBR/v3` with no key returned HTTP 401. |
 | Licence | The GraphQL page says data must not be used so that it looks as if the authority approves or endorses the user, and that the recipient must follow personal-data rules because the records can identify a property. It does not say CC BY. Commercial use is therefore not claimed from that page. |
 | Fee | The service page does not state a recurring licence fee. Access still requires a Datafordeler user and a key. This note does not call the register free beyond that. |
 | Rate limit | No numeric limit was found on the BBR service page. A third-party catalogue recorded that absence on 11 November 2026: https://apis.io/rate-limits/datafordeler-dk/datafordeler-dk-rate-limits/ . This API asks for at most 200 buildings. If `numberMatched` is higher, floor area is left null rather than summed from a partial set. |
 | Geographic filter | Documented for entity WFS layers that have a geometry. Not executed without a key. |
 | BFE | `bfeNummer` is on Ejendomsrelation, not on Bygning. Buildings are matched to a parcel by the building point (`geometry` or `byg404Koordinat`). The coordinate field is mandatory in the object model. The live WFS shape was not seen. |
-| Floor area | `byg038SamletBygningsareal` is the sum of storey areas excluding basement and roof floor. Only features whose `status` text is `Gældende` are summed. Any other status, or a missing status or area, leaves the property floor area null. A building point outside the search window is not requested, so a parcel that crosses the window edge also leaves floor area null. |
+| Floor area | `byg038SamletBygningsareal` is the sum of storey areas excluding basement and roof floor. The WFS guide says `_current` also returns historical and shelved objects, and that `status` is the lifecycle filter. D0180 lists 6 as Opført and 7 as Gældende. Those two, and the labels Opført and Gældende, are summed. Another known lifecycle leaves the floor area null. An unrecognised status also leaves it null. It is not treated as zero. A missing area does the same. A building point outside the search window is not requested, so a parcel that crosses the window edge also leaves floor area null. |
 | Not called | BBR GraphQL. The WFS bbox is the geographic operation. |
 
 ## DAR and Dataforsyningen Bifrost
@@ -122,6 +122,22 @@ Listed under CC BY 4.0 on https://dataforsyningen.dk/terms . Current API access 
 `COMMERCIAL_PROVIDER_URL` and `COMMERCIAL_PROVIDER_API_KEY` are optional. Both must be set before any call. The request is `GET {url}/parcels?west&south&east&north&limit` with `Authorization: Bearer`. The body must be `{"parcels": [ ... ]}`. A parcel may include `bfe_nummer`, `matrikelnummer`, `ejerlav_code`, `ejerlav_name`, `plot_area_m2`, `centroid` and GeoJSON `geometry`. Missing fields stay missing. A Matrikel area is not replaced when both exist; the commercial area is returned separately as `commercial_plot_area_m2`.
 
 No vendor is configured by default. Grundfast, Databroen and Boligsiden were not added. Boligsiden sales are a separate open pull request and are not part of this search.
+
+## CVR
+
+Used only by `GET /api/dossier`, and only when the tingbog owner name is a company.
+
+| | |
+| --- | --- |
+| Endpoint | `https://cvrapi.dk/api` |
+| Documentation | https://cvrapi.dk/documentation |
+| Terms | https://cvrapi.dk/terms (in force since 24 May 2019) |
+| Access | No account and no API key. A descriptive User-Agent is required. |
+| Limit | 50 lookups per IP per day. `QUOTA_EXCEEDED` stops the lookup. The dossier does not invent a company. |
+| What is read | One exact name match: CVR number, name, address, industry, `protected`, `enddate`, `creditbankrupt`, and the `owners` list returned in that response. |
+| What is not read | Private persons. Phone, e-mail and production units are not copied into the response. Participants are not looked up again. Datafordeler CVR and the Erhvervsstyrelsen system-to-system API need an account and are not called. CVRPerson is not requested. Ejerfortegnelsen is not queried. Social-media profiles are not collected. |
+
+`owners` on that API is a list of names, or null. A name that itself looks like a company is shown under `other_companies` as a CVR relation, not as another property. Production units are P-numbers of the same company and are not listed there.
 
 ## How an estimate is made
 

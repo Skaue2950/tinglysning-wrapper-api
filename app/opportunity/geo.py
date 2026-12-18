@@ -94,6 +94,14 @@ def inverse(easting: float, northing: float) -> tuple[float, float]:
     return math.degrees(lon), math.degrees(lat)
 
 
+def point_buffer_bbox(lon: float, lat: float, metres: float) -> tuple[float, float, float, float]:
+    """WGS84 box around a point, returned as west, south, east, north."""
+    delta_lat = metres / 111_320
+    cosine = max(math.cos(math.radians(lat)), 0.2)
+    delta_lon = metres / (111_320 * cosine)
+    return lon - delta_lon, lat - delta_lat, lon + delta_lon, lat + delta_lat
+
+
 def bbox_area_m2(west: float, south: float, east: float, north: float) -> float:
     """Area of a WGS84 rectangle after projection to EPSG:25832."""
     corners = [forward(west, south), forward(east, south), forward(east, north), forward(west, north)]
