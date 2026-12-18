@@ -448,6 +448,37 @@ def test_oversized_window_is_rejected():
     assert response.json()["code"] == "invalid_request"
 
 
+def test_plandata_retries_one_timeout_and_does_not_invent_features_when_it_stays_down():
+    calls = {"n": 0}
+
+    def once(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise httpx.ConnectTimeout("handshake")
+        return httpx.Response(200, json={"type": "FeatureCollection", "features": [], "numberMatched": 0, "timeStamp": "2026-12-18T19:40:00Z"})
+
+    client = PlandataClient(user_agent="test", timeout=5, http=httpx.Client(transport=httpx.MockTransport(once)))
+    page = client.zones((0, 0, 1, 1), 1)
+    client.close()
+    assert calls["n"] == 2
+    assert page.features == []
+    assert page.matched == 0
+
+    def always(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("handshake")
+
+    down = PlandataClient(user_agent="test", timeout=5, http=httpx.Client(transport=httpx.MockTransport(always)))
+    try:
+        down.zones((0, 0, 1, 1), 1)
+    except Exception as exc:
+        message = str(exc)
+    else:
+        raise AssertionError("a dead Plandata host returned a page")
+    down.close()
+    assert "ConnectTimeout" in message
+    assert "No plan features were substituted" in message
+
+
 def test_plandata_cql_uses_projected_bbox_and_attribute_filter():
     seen = {}
 
