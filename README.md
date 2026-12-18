@@ -4,7 +4,7 @@ A small REST API for the public, unauthenticated property search on [tinglysning
 
 No API key, MitID login, or certificate is required. The certified system-to-system API (`/tinglysning/rest/`, OCES3) is a different service and is not called.
 
-Interactive OpenAPI docs: [`/docs`](http://127.0.0.1:8000/docs).
+Interactive OpenAPI docs: [`/docs`](http://127.0.0.1:8000/docs). A Danish test page at [`/`](http://127.0.0.1:8000/) searches Tingbogen or Andelsboligbogen in the browser and, when a lookup matches a whole street (HTTP 409), lists the addresses so you can open one. It is static HTML, CSS and JS served by this app (`app/static/`), with no frontend build, so the same page works under uvicorn, Docker and Vercel.
 
 ## What you get
 
@@ -56,6 +56,8 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
+Open <http://127.0.0.1:8000/> for the test page, or <http://127.0.0.1:8000/docs> for the API reference.
+
 Docker:
 
 ```bash
@@ -63,7 +65,7 @@ docker build -t tinglysning-api .
 docker run --rm -p 8000:8000 tinglysning-api
 ```
 
-Vercel builds the FastAPI app in `app/main.py` (`app = create_app()` is exported as `app`) from `requirements.txt`. `vercel.json` gives that function 120 seconds. Upstream calls time out after 20 seconds.
+Vercel builds the FastAPI app in `app/main.py` (`app = create_app()` is exported as `app`) from `requirements.txt`. `vercel.json` gives that function 120 seconds and includes `app/static/` in the bundle, so `/`, `/api/*` and `/docs` are all served by the app. Upstream calls time out after 20 seconds.
 
 ### Configuration
 
@@ -84,6 +86,10 @@ Nothing is required. All of these are optional:
 There are no secrets. The cache is process-local and holds successful autocomplete, search, and book payloads, plus Boligsiden search and address payloads. Challenges are not cached; each register call gets its own token.
 
 ## Endpoints
+
+### `GET /`
+
+Danish test page. The markup, stylesheet and script are in `app/static/`.
 
 ### `GET /health`
 
