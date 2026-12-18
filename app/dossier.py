@@ -493,9 +493,10 @@ def _geo_sections(
         retrieved_at=survey.retrieved_at,
         plan_areas=survey.plan_areas,
     )
-    cadastre_detail = survey.selection_note or survey.parcel_detail
-    if survey.parcel_status == "credentials_required":
-        cadastre_detail = survey.parcel_detail
+    if survey.parcel_status == "ok":
+        cadastre_detail = survey.selection_note or survey.parcel_detail
+    else:
+        cadastre_detail = survey.parcel_detail or survey.selection_note
     cadastre = CadastreSection(
         status=survey.parcel_status,
         detail=cadastre_detail,

@@ -636,6 +636,7 @@ def test_matrikel_request_uses_the_documented_urn_and_gml_still_yields_a_parcel(
     page = client.parcels((720000, 6198000, 720100, 6198100), 5)
     client.close()
     assert seen["params"]["typeNames"] == "mat:Jordstykke_Gaeldende"
+    assert seen["params"]["outputFormat"] == "gml32"
     assert seen["params"]["srsName"] == "urn:ogc:def:crs:EPSG::25832"
     assert seen["params"]["bbox"].endswith("urn:ogc:def:crs:EPSG::25832")
     assert page.status == "ok"
@@ -643,6 +644,64 @@ def test_matrikel_request_uses_the_documented_urn_and_gml_still_yields_a_parcel(
     assert page.features[0].properties["matrikelnummer"] == "10eo"
     assert page.features[0].properties["BFEnummer"] == "2382606"
     assert page.features[0].geometry["type"] == "Polygon"
+
+
+def test_gml32_parcel_contains_pennehavevej_with_either_axis_order():
+    lon, lat = 12.52417, 55.885216
+    east, north = forward(lon, lat)
+
+    def gml(swapped: bool, with_height: bool) -> str:
+        def token(easting: float, northing: float) -> str:
+            first, second = (northing, easting) if swapped else (easting, northing)
+            return f"{first} {second} 0" if with_height else f"{first} {second}"
+
+        ring = [
+            (east - 40, north - 40),
+            (east + 40, north - 40),
+            (east + 40, north + 40),
+            (east - 40, north + 40),
+            (east - 40, north - 40),
+        ]
+        flat = " ".join(token(item_east, item_north) for item_east, item_north in ring)
+        dimension = ' srsDimension="3"' if with_height else ""
+        return f"""<?xml version="1.0"?>
+        <wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:mat="https://data.gov.dk/mat" numberMatched="1">
+          <wfs:member>
+            <mat:Jordstykke_Gaeldende gml:id="js.1">
+              <mat:matrikelnummer>10eo</mat:matrikelnummer>
+              <mat:registreretAreal>1000</mat:registreretAreal>
+              <mat:BFEnummer>2382606</mat:BFEnummer>
+              <mat:geometri>
+                <gml:Polygon srsName="urn:ogc:def:crs:EPSG::25832"{dimension}>
+                  <gml:exterior><gml:LinearRing><gml:posList>{flat}</gml:posList></gml:LinearRing></gml:exterior>
+                </gml:Polygon>
+              </mat:geometri>
+            </mat:Jordstykke_Gaeldende>
+          </wfs:member>
+        </wfs:FeatureCollection>"""
+
+    for swapped, with_height in ((False, False), (True, False), (False, True), (True, True)):
+        body = gml(swapped, with_height)
+
+        def handler(request: httpx.Request, body=body) -> httpx.Response:
+            if "Jordstykke" in request.url.params.get("typeNames", ""):
+                assert request.url.params["outputFormat"] == "gml32"
+                return httpx.Response(200, text=body, headers={"content-type": "text/xml"})
+            assert request.url.params["outputFormat"] == "application/json"
+            return httpx.Response(200, json={"type": "FeatureCollection", "features": [], "numberMatched": 0})
+
+        client = DatafordelerClient(api_key="secret-key", user_agent="test", http=httpx.Client(transport=httpx.MockTransport(handler)))
+        service = _service(
+            FakePlandata(_page("plandata_kommuneplanramme", []), _page("plandata_lokalplan", []), _page("plandata_zonekort", [])),
+            client,
+        )
+        survey = service.survey_point(lon, lat, bfe_numbers=[2382606], matrikelnumre=["10eo"])
+        service.close()
+        assert survey.parcel_status == "ok", (swapped, with_height, survey.parcel_detail)
+        assert survey.selected is not None, (swapped, with_height, survey.selection_note)
+        assert survey.selected.bfe_nummer.value == 2382606
+        assert survey.selected.cadastral_parcels[0].matrikelnummer.value == "10eo"
+        assert "secret-key" not in str(survey.parcel_detail)
 
 
 def test_rejected_key_mentions_propagation_without_echoing_the_key():

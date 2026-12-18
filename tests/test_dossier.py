@@ -227,6 +227,31 @@ def test_dossier_is_404_when_both_registers_miss_and_409_when_the_street_is_ambi
     assert response.json()["candidates"][0]["text"].startswith("Testvej")
 
 
+def test_a_matrikel_http_error_is_not_reported_as_a_missed_polygon():
+    from app.dossier import _geo_sections
+    from app.opportunity.service import PointSurvey
+
+    survey = PointSurvey(
+        bbox={},
+        retrieved_at="2026-12-18T19:40:00Z",
+        sources=[],
+        plan_areas=[],
+        properties=[],
+        selected=None,
+        selection_note="No parcel polygon contains the address point. A neighbouring parcel was not used.",
+        planning_status="ok",
+        planning_detail=None,
+        parcel_status="error",
+        parcel_detail="Matriklen2 WFS Jordstykke_Gaeldende returned HTTP 400.",
+        building_status="ok",
+        building_detail=None,
+    )
+    _, cadastre = _geo_sections(survey, None, "2026-12-18T19:40:00Z")
+    assert cadastre.status == "error"
+    assert "HTTP 400" in cadastre.detail
+    assert "neighbouring" not in (cadastre.detail or "")
+
+
 def test_page_exposes_the_dossier_and_does_not_collect_social_media():
     from pathlib import Path
 

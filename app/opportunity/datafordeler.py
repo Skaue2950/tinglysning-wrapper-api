@@ -11,9 +11,12 @@ bbox in that CRS. BBR follows the entity-WFS bbox example: ``typeName``
 ``srsName=EPSG:4326`` beside a metre bbox asks some servers to read the box as
 degrees and return no buildings.
 
-``outputFormat=application/json`` is the documented GeoJSON value. A GML body,
-which is the composed service's default when JSON is not selected, is parsed
-into the same feature collection. The API key is read from the environment by
+Matriklen2 GetCapabilities lists only ``gml32`` and
+``application/gml+xml; version=3.2``. ``outputFormat=application/json`` is
+HTTP 400 on that service, so parcels are requested as ``gml32``. BBR accepts
+``application/json`` and still uses it. GML coordinates are read as
+EPSG:25832 easting/northing. A pair that is northing then easting is swapped
+so it matches the address point. The API key is read from the environment by
 the caller and is redacted from any error text.
 """
 
@@ -115,12 +118,20 @@ class DatafordelerClient:
             "typeNames": self.mat_type,
             "startIndex": "0",
             "count": str(limit),
-            "outputFormat": "application/json",
+            "outputFormat": "gml32",
             "srsName": "urn:ogc:def:crs:EPSG::25832",
             "bbox": f"{minx},{miny},{maxx},{maxy},urn:ogc:def:crs:EPSG::25832",
             "apikey": self.api_key,
         }
-        return self._collect("datafordeler_matrikel", self.mat_url, params, MAT_DOC, MAT_LICENCE, "Matriklen2 WFS Jordstykke_Gaeldende")
+        return self._collect(
+            "datafordeler_matrikel",
+            self.mat_url,
+            params,
+            MAT_DOC,
+            MAT_LICENCE,
+            "Matriklen2 WFS Jordstykke_Gaeldende",
+            accept="application/gml+xml, application/xml, text/xml, */*",
+        )
 
     def buildings(self, bbox: tuple[float, float, float, float], limit: int) -> CadastrePage:
         if not self.api_key:
@@ -142,14 +153,22 @@ class DatafordelerClient:
             "bbox": f"{round(minx)},{round(miny)},{round(maxx)},{round(maxy)}",
             "apikey": self.api_key,
         }
-        return self._collect("datafordeler_bbr", self.bbr_url, params, BBR_DOC, BBR_LICENCE, "BBR WFS bygning_current")
+        return self._collect(
+            "datafordeler_bbr",
+            self.bbr_url,
+            params,
+            BBR_DOC,
+            BBR_LICENCE,
+            "BBR WFS bygning_current",
+            accept="application/json",
+        )
 
-    def _collect(self, source_id: str, url: str, params: dict[str, str], doc: str, licence: str, source: str) -> CadastrePage:
+    def _collect(self, source_id: str, url: str, params: dict[str, str], doc: str, licence: str, source: str, accept: str) -> CadastrePage:
         try:
             response = self._http.get(
                 url,
                 params=params,
-                headers={"User-Agent": self.user_agent, "Accept": "application/json"},
+                headers={"User-Agent": self.user_agent, "Accept": accept},
                 timeout=self.timeout,
             )
         except httpx.HTTPError as exc:
@@ -372,27 +391,21 @@ def _gml_geometry(element: ET.Element) -> dict[str, Any] | None:
         if coords:
             return {"type": "Point", "coordinates": coords[0]}
         return None
-    if kind == "Polygon":
-        rings = []
-        for ring_name in ("exterior", "interior"):
-            for node in element.iter():
-                if _local(node.tag) != ring_name:
-                    continue
-                positions = _gml_positions(node)
-                if len(positions) >= 4:
-                    rings.append(positions)
+    if kind in {"Polygon", "PolygonPatch"}:
+        rings = _gml_rings(element)
         if rings:
             return {"type": "Polygon", "coordinates": rings}
         return None
-    if kind in {"MultiSurface", "MultiPolygon"}:
+    if kind in {"MultiSurface", "MultiPolygon", "Surface"}:
         polygons = []
-        for node in list(element.iter()):
-            if _local(node.tag) == "Polygon" and node is not element:
-                polygon = _gml_geometry(node)
-                if polygon and polygon.get("type") == "Polygon":
-                    polygons.append(polygon["coordinates"])
+        for node in element.iter():
+            if node is element or _local(node.tag) not in {"Polygon", "PolygonPatch"}:
+                continue
+            polygon = _gml_geometry(node)
+            if polygon and polygon.get("type") == "Polygon":
+                polygons.append(polygon["coordinates"])
         if polygons:
-            return {"type": "MultiPolygon", "coordinates": polygons}
+            return {"type": "MultiPolygon", "coordinates": polygons} if len(polygons) > 1 else {"type": "Polygon", "coordinates": polygons[0]}
     for child in list(element):
         found = _gml_geometry(child)
         if found is not None:
@@ -400,26 +413,69 @@ def _gml_geometry(element: ET.Element) -> dict[str, Any] | None:
     return None
 
 
+def _gml_rings(element: ET.Element) -> list[list[list[float]]]:
+    rings = []
+    for ring_name in ("exterior", "interior"):
+        for node in element.iter():
+            if _local(node.tag) != ring_name:
+                continue
+            positions = _gml_positions(node)
+            if len(positions) >= 4:
+                rings.append(positions)
+    return rings
+
+
 def _gml_positions(element: ET.Element) -> list[list[float]]:
+    dimension = _srs_dimension(element)
     positions: list[list[float]] = []
     for node in element.iter():
         name = _local(node.tag)
         text = (node.text or "").strip()
-        if not text:
+        if not text or name not in {"pos", "posList", "coordinates"}:
             continue
+        numbers = _floats(text.replace(",", " "))
+        width = 2 if name == "pos" else _pair_width(numbers, node.attrib.get("srsDimension") or dimension)
         if name == "pos":
-            numbers = _floats(text)
             if len(numbers) >= 2:
-                positions.append(numbers[:2])
-        elif name in {"posList", "coordinates"}:
-            numbers = _floats(text.replace(",", " "))
-            width = 2
-            dimension = node.attrib.get("srsDimension") or element.attrib.get("srsDimension")
-            if dimension == "3" or (len(numbers) % 3 == 0 and len(numbers) % 2 != 0):
-                width = 3
-            for index in range(0, len(numbers) - width + 1, width):
-                positions.append(numbers[index : index + 2])
+                positions.append(_orient_pair(numbers[0], numbers[1]))
+            continue
+        for index in range(0, len(numbers) - width + 1, width):
+            positions.append(_orient_pair(numbers[index], numbers[index + 1]))
     return positions
+
+
+def _srs_dimension(element: ET.Element) -> str | None:
+    for node in element.iter():
+        dimension = node.attrib.get("srsDimension")
+        if dimension:
+            return dimension
+    return None
+
+
+def _pair_width(numbers: list[float], dimension: str | None) -> int:
+    if dimension == "3":
+        return 3
+    if dimension == "2" or len(numbers) < 6 or len(numbers) % 3 != 0:
+        return 2
+    heights = numbers[2::3]
+    others = [value for index, value in enumerate(numbers) if index % 3 != 2]
+    if heights and all(abs(height) < 1000 for height in heights) and any(abs(value) > 1000 for value in others):
+        return 3
+    return 2
+
+
+def _orient_pair(first: float, second: float) -> list[float]:
+    """Return EPSG:25832 easting, northing.
+
+    A geographic pair is left as longitude, latitude. In Denmark a projected
+    easting is below 1_000_000 and a northing is above it. GML that emits
+    northing first is swapped. A correct easting/northing pair is kept.
+    """
+    if abs(first) <= 180 and abs(second) <= 90:
+        return [first, second]
+    if first > 1_000_000 and second < 1_000_000:
+        return [second, first]
+    return [first, second]
 
 
 def _floats(text: str) -> list[float]:
