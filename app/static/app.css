@@ -144,6 +144,187 @@ input {
   text-decoration: underline;
 }
 
+.view-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem;
+  margin: 0 0 1rem;
+  padding: 0.28rem;
+  background: #ebe6dc;
+  border-radius: 14px;
+}
+
+.view-tab {
+  min-height: 46px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.view-tab.is-active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(28, 25, 21, 0.08);
+}
+
+.radar-panel {
+  background:
+    linear-gradient(180deg, rgba(29, 69, 52, 0.06), transparent 42%),
+    var(--surface);
+}
+
+.radar-hero h2 {
+  margin: 0.15rem 0 0;
+  letter-spacing: -0.03em;
+}
+
+.radar-kicker {
+  margin: 0;
+  color: var(--pine);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.bbox-fields {
+  margin-top: 0.9rem;
+}
+
+.bbox-fields summary {
+  cursor: pointer;
+  color: var(--pine-deep);
+  font-weight: 600;
+}
+
+.bbox-grid,
+.radar-controls {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin-top: 0.7rem;
+}
+
+.radar-controls {
+  grid-template-columns: 1.6fr 0.7fr 0.8fr;
+  align-items: end;
+}
+
+.radar-controls label {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.radar-controls .field-label {
+  margin: 0;
+}
+
+.deal-list,
+.card,
+.inspector,
+.title-block,
+.overview,
+.result {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.deal-list {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.deal-card {
+  display: grid;
+  grid-template-columns: 5.4rem minmax(0, 1fr);
+  gap: 0.9rem;
+  padding: 0.95rem;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.deal-score {
+  display: grid;
+  place-items: center;
+  min-height: 5.4rem;
+  border-radius: 14px;
+  background: var(--pine);
+  color: white;
+  text-align: center;
+}
+
+.deal-score strong {
+  display: block;
+  font-size: 1.7rem;
+  letter-spacing: -0.04em;
+}
+
+.deal-score span {
+  font-size: 0.75rem;
+  opacity: 0.86;
+}
+
+.deal-card h3 {
+  margin: 0 0 0.35rem;
+}
+
+.badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.4rem 0 0.7rem;
+}
+
+.tag,
+.risk {
+  display: inline-flex;
+  padding: 0.18rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.tag {
+  background: var(--pine-soft);
+  color: var(--pine-deep);
+}
+
+.risk {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.score-break {
+  display: grid;
+  gap: 0.28rem;
+  margin: 0.4rem 0 0.7rem;
+}
+
+.score-break div {
+  display: grid;
+  grid-template-columns: 9.5rem minmax(0, 1fr) 2.4rem;
+  gap: 0.45rem;
+  align-items: center;
+  font-size: 0.9rem;
+}
+
+.meter {
+  height: 0.45rem;
+  border-radius: 99px;
+  background: #ece6db;
+  overflow: hidden;
+}
+
+.meter > span {
+  display: block;
+  height: 100%;
+  background: var(--pine);
+}
+
 .intro {
   margin: 0.15rem 0 1rem;
 }
@@ -265,7 +446,8 @@ input {
 }
 
 .address,
-.filter {
+.filter,
+select.filter {
   width: 100%;
   min-width: 0;
   min-height: 52px;
@@ -830,7 +1012,12 @@ tr:last-child td {
 }
 
 @media (max-width: 720px) {
-  .segment {
+  .segment,
+  .view-switch,
+  .bbox-grid,
+  .radar-controls,
+  .deal-card,
+  .score-break div {
     grid-template-columns: 1fr;
   }
 

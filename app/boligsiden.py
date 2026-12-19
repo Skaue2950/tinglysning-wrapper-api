@@ -126,6 +126,36 @@ class BoligsidenClient:
             params["cities"] = city
         return self._cached_get(SEARCH_PATH, params)
 
+    def search_area(
+        self,
+        *,
+        zip_code: str | None = None,
+        city: str | None = None,
+        roads: str | None = None,
+        page: int = 1,
+        per_page: int = 100,
+    ) -> dict[str, Any]:
+        """Search Boligsiden by postcode, city or street. Used by Deal-radar.
+
+        ``/search/addresses`` honours ``zipCodes`` and ``cities`` without a
+        street name. Coordinates on those rows are EPSG:4326 when present.
+        """
+        if not zip_code and not city and not roads:
+            raise ValueError("search_area needs a postcode, city or street")
+        params = {
+            "per_page": str(per_page),
+            "page": str(page),
+            "sortBy": "address",
+            "sortAscending": "true",
+        }
+        if roads:
+            params["roads"] = roads
+        if zip_code:
+            params["zipCodes"] = zip_code
+        if city:
+            params["cities"] = city
+        return self._cached_get(SEARCH_PATH, params)
+
     def get_address(self, address_id: str) -> dict[str, Any]:
         path = ADDRESS_PATH.format(address_id=quote(address_id, safe=""))
         return self._cached_get(path, {})

@@ -40,6 +40,10 @@
       title: "Samler ejendomsdossier",
       body: "Tingbog, Boligsiden og plandata hentes. Et selskab slås op i CVR. Det kan tage et halvt minut.",
     },
+    radar: {
+      title: "Scanner området",
+      body: "Området omsættes til et kortudsnit. Plan, matrikel og de øverste emner beriges fra Boligsiden og Tingbogen. Det kan tage op til et minut.",
+    },
   };
 
   const form = document.querySelector("#lookup-form");
@@ -48,7 +52,15 @@
   const results = document.querySelector("#results");
   const status = document.querySelector("#status");
   const examples = document.querySelector("#examples");
+  const lookupView = document.querySelector("#lookup-view");
+  const radarView = document.querySelector("#radar-view");
+  const radarForm = document.querySelector("#radar-form");
+  const radarQuery = document.querySelector("#radar-q");
+  const radarExamples = document.querySelector("#radar-examples");
+  const tabLookup = document.querySelector("#tab-lookup");
+  const tabRadar = document.querySelector("#tab-radar");
   let controller = null;
+  let currentView = "lookup";
 
   function h(tag, props, children) {
     const node = document.createElement(tag);
@@ -117,6 +129,7 @@
   }
 
   function registerName(register) {
+    if (register === "radar") return "Deal-radar";
     if (register === "dossier") return "Ejendomsdossieret";
     return register === "andel" ? "Andelsboligbogen" : "Tingbogen";
   }
@@ -156,9 +169,28 @@
 
   function setBusy(busy) {
     form.setAttribute("aria-busy", busy ? "true" : "false");
+    if (radarForm) radarForm.setAttribute("aria-busy", busy ? "true" : "false");
     results.setAttribute("aria-busy", busy ? "true" : "false");
     for (const control of form.querySelectorAll("input, button")) control.disabled = busy;
     for (const button of examples.querySelectorAll("button")) button.disabled = busy;
+    if (radarForm) {
+      for (const control of radarForm.querySelectorAll("input, button, select")) control.disabled = busy;
+    }
+    if (radarExamples) {
+      for (const button of radarExamples.querySelectorAll("button")) button.disabled = busy;
+    }
+  }
+
+  function setView(view) {
+    currentView = view === "radar" ? "radar" : "lookup";
+    const radar = currentView === "radar";
+    lookupView.hidden = radar;
+    radarView.hidden = !radar;
+    tabLookup.classList.toggle("is-active", !radar);
+    tabRadar.classList.toggle("is-active", radar);
+    tabLookup.setAttribute("aria-selected", radar ? "false" : "true");
+    tabRadar.setAttribute("aria-selected", radar ? "true" : "false");
+    results.replaceChildren();
   }
 
   let announceTimer = 0;
@@ -691,7 +723,9 @@
     if (outcome.status === 404 || (outcome.body && outcome.body.code === "not_found")) {
       return {
         title: "Ingen resultater",
-        body: register === "dossier"
+        body: register === "radar"
+          ? "Området kunne ikke omsættes til et kortudsnit. Prøv et postnummer, et vejnavn eller et WGS84-udsnit."
+          : register === "dossier"
           ? "Adressen blev hverken fundet i Tingbogen eller hos Boligsiden."
           : `Vi fandt ikke noget i ${book} for den søgning. Tjek stavning, etage og side, eller prøv et af eksemplerne.`,
       };
@@ -705,7 +739,9 @@
     if (outcome.status === 422) {
       return {
         title: "Ugyldig forespørgsel",
-        body: "Adressen mangler, eller UUID'et har ikke det rigtige format.",
+        body: register === "radar"
+          ? "Angiv et område eller et gyldigt kortudsnit inden for Danmark og højst 4 km²."
+          : "Adressen mangler, eller UUID'et har ikke det rigtige format.",
       };
     }
     if (
@@ -1097,8 +1133,166 @@
     renderRecord(outcome);
   }
 
+  function formatScore(value) {
+    if (value == null) return "—";
+    return String(value);
+  }
+
+  function radarSourceLine(item) {
+    const names = {
+      plandata: "Plandata",
+      datafordeler_matrikel: "Matriklen",
+      datafordeler_bbr: "BBR",
+      deal_discovery: "Ejendomsfund",
+      tingbog: "Tingbogen",
+      boligsiden: "Boligsiden",
+    };
+    const name = names[item.id] || item.id;
+    if (item.status === "credentials_required") {
+      return `${name} kræver DATAFORDELER_API_KEY og er ikke slået op. Der er ikke indsat eksempel-ejendomme.`;
+    }
+    if (item.id === "plandata" && item.status === "error") {
+      return "Plandata kunne ikke hentes. Der er ikke indsat eksempelplaner.";
+    }
+    return `${name}: ${item.detail || item.status}`;
+  }
+
+  function dealTitle(deal) {
+    if (deal.address && !deal.address.missing && deal.address.value) return deal.address.value;
+    if (deal.matrikelnummer && deal.matrikelnummer.value) return `Matr. ${deal.matrikelnummer.value}`;
+    return deal.id;
+  }
+
+  function renderRadar(outcome) {
+    const body = outcome.body || {};
+    if (!outcome.ok) {
+      renderError(outcome, { register: "radar" });
+      return;
+    }
+    const area = body.area || {};
+    const heading = h("div", { class: "title-block" }, [
+      h("h2", { text: area.label || "Deal-radar" }),
+      h("p", { class: "note", text: body.disclaimer || "" }),
+    ]);
+    const overview = h("div", { class: "overview" });
+    overview.append(card("Scan", h("div", { class: "facts" }, [
+      fact("Område", area.label || "—"),
+      fact("Kilde", area.source || "—", true),
+      fact("Areal", area.area_m2 != null ? `${Number(area.area_m2).toLocaleString("da-DK")} m²` : "—"),
+      fact("Afkortet", area.clipped ? "Ja, udsnittet er holdt under 4 km²" : "Nej"),
+      fact("Fundet", body.discovered != null ? String(body.discovered) : "—"),
+      fact("Beriget", body.enriched != null ? String(body.enriched) : "—"),
+    ])));
+    if (area.note) overview.append(h("p", { class: "note", text: area.note }));
+    const sources = body.sources || [];
+    const problems = sources.filter((item) => item.status && item.status !== "ok" && item.status !== "not_called" && item.status !== "not_applicable" && item.status !== "not_collected");
+    if (problems.length) {
+      overview.append(card("Datagrundlag", h("ul", {}, problems.map((item) => h("li", {
+        text: radarSourceLine(item),
+      })))));
+    }
+    const deals = body.deals || [];
+    if (!deals.length) {
+      overview.append(card("Rangliste", h("p", { class: "empty", text: "Ingen ejendomsemner i dette udsnit. Planområder kan stadig være hentet. Uden matrikelnøgle opfindes der ingen handler." })));
+    } else {
+      const list = h("div", { class: "deal-list" });
+      for (const deal of deals) list.append(renderDeal(deal));
+      overview.append(card("Rangliste", list, deals.length));
+    }
+    overview.append(h("p", { class: "source-line", text: "Opslag på sociale medier indgår ikke." }));
+    show(shell(outcome, heading, overview, null), area.label || "Deal-radar");
+  }
+
+  function renderDeal(deal) {
+    const score = deal.deal_score || {};
+    const title = dealTitle(deal);
+    const tags = h("div", { class: "badge-row" }, [
+      ...(deal.tags || []).map((tag) => h("span", { class: "tag", text: tag })),
+      ...(deal.risks || []).map((tag) => h("span", { class: "risk", text: tag })),
+    ]);
+    const facts = h("div", { class: "facts" }, [
+      fact("Deal Score", score.value == null ? "Ikke beregnet" : `${score.value} / 100`),
+      fact("Dækning", score.completeness != null ? `${Math.round(score.completeness * 100)} %` : "—"),
+      fact("Sikkerhed", score.confidence || "—"),
+      fact("Grundareal", sourcedDisplay(deal.plot_area_m2)),
+      fact("Seneste handel", deal.latest_sale_dkk && !deal.latest_sale_dkk.missing ? `${Number(deal.latest_sale_dkk.value).toLocaleString("da-DK")} kr.` : sourcedDisplay(deal.latest_sale_dkk)),
+      fact("m²-pris", sourcedDisplay(deal.price_per_sqm)),
+      fact("Nabolag m²", sourcedDisplay(deal.neighbourhood_m2_price)),
+      fact("Tinglyst gæld", deal.mortgage_principal_dkk && !deal.mortgage_principal_dkk.missing ? `${Number(deal.mortgage_principal_dkk.value).toLocaleString("da-DK")} kr.` : sourcedDisplay(deal.mortgage_principal_dkk)),
+      fact("Ejer", sourcedDisplay(deal.owner_name), true),
+    ]);
+    const breakdown = h("div", { class: "score-break" });
+    for (const signal of deal.signals || []) {
+      const width = signal.score == null ? 0 : Math.max(0, Math.min(100, Number(signal.score)));
+      breakdown.append(h("div", {}, [
+        h("span", { text: signal.title || signal.id }),
+        h("div", { class: "meter", "aria-hidden": "true" }, [h("span", { style: `width:${width}%` })]),
+        h("span", { class: "num", text: signal.score == null ? "—" : String(Math.round(signal.score)) }),
+      ]));
+      if (signal.missing_reason) breakdown.append(h("p", { class: "source-line", text: signal.missing_reason }));
+    }
+    const actions = h("div", { class: "inspector-actions" });
+    if (deal.dossier_query) {
+      actions.append(h("button", {
+        type: "button",
+        class: "submit",
+        text: "Åbn ejendomsdossier",
+        onclick: () => {
+          setView("lookup");
+          runLookup(deal.dossier_query, "dossier");
+        },
+      }));
+    } else {
+      actions.append(h("p", { class: "note", text: "Der er ikke knyttet en adresse til parcellen, så dossieret kan ikke åbnes herfra." }));
+    }
+    return h("article", { class: "deal-card" }, [
+      h("div", { class: "deal-score" }, [
+        h("strong", { text: formatScore(score.value) }),
+        h("span", { text: `#${deal.rank || ""}` }),
+      ]),
+      h("div", {}, [
+        h("h3", { text: title }),
+        tags,
+        facts,
+        sourceLine(deal.address),
+        breakdown,
+        deal.company ? h("p", { class: "note", text: `CVR ${deal.company.cvr_nummer || "ikke i kilden"} · ${deal.company.status || ""} · ${deal.company.industry || ""}`.trim() }) : null,
+        actions,
+      ]),
+    ]);
+  }
+
+  async function runRadar(query) {
+    const q = String(query || radarQuery.value || "").trim();
+    const west = document.querySelector("#radar-west").value;
+    const south = document.querySelector("#radar-south").value;
+    const east = document.querySelector("#radar-east").value;
+    const north = document.querySelector("#radar-north").value;
+    const hasBox = west && south && east && north;
+    if (!q && !hasBox) {
+      radarQuery.focus();
+      return;
+    }
+    if (q) radarQuery.value = q;
+    setView("radar");
+    const outcome = await send(buildUrl("/api/radar/scan", {
+      q: q || null,
+      west: west || null,
+      south: south || null,
+      east: east || null,
+      north: north || null,
+      strategy: document.querySelector("#radar-strategy").value,
+      limit: document.querySelector("#radar-limit").value,
+      enrich_top: document.querySelector("#radar-enrich").value,
+    }), "radar");
+    if (!outcome) return;
+    renderRadar(outcome);
+  }
+
   function init() {
     restore();
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("view") === "radar") setView("radar");
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       runLookup(queryInput.value);
@@ -1113,6 +1307,17 @@
       const button = event.target.closest("button[data-query]");
       if (!button) return;
       runLookup(button.dataset.query, button.dataset.register);
+    });
+    tabLookup.addEventListener("click", () => setView("lookup"));
+    tabRadar.addEventListener("click", () => setView("radar"));
+    radarForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      runRadar(radarQuery.value);
+    });
+    radarExamples.addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-radar-q]");
+      if (!button) return;
+      runRadar(button.dataset.radarQ);
     });
   }
 

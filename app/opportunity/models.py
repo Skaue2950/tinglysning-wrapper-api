@@ -38,7 +38,7 @@ class Estimate(BaseModel):
 
 class SourceStatus(BaseModel):
     id: str
-    status: Literal["ok", "credentials_required", "not_configured", "error", "unauthorized", "not_called"]
+    status: Literal["ok", "credentials_required", "not_configured", "error", "unauthorized", "not_called", "not_collected", "not_applicable"]
     documentation_url: str | None = None
     licence: str | None = None
     feature_count: int | None = None

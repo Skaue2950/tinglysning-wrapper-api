@@ -101,7 +101,9 @@ A building percentage is only turned into square metres when `bebygpctaf` is 2, 
 | Rate limit | Not copied here; the errors page was not fully retrieved. |
 | Used | No. Address search is not required for the window search, and no key is available. |
 
-DAWA is not a current source. `dawa.aws.dk` had no DNS on 18 December 2026. `GET https://api.dataforsyningen.dk/jordstykker` returned HTTP 401 `Unauthorized`. Grundfast and similar DAWA replacements are commercial services. They are not wired in.
+DAWA is not a current source. `dawa.aws.dk` had no DNS on 18 December 2026, and DAWA closed on 1 October 2026. `GET https://api.dataforsyningen.dk/jordstykker` returned HTTP 401 `Unauthorized`. Grundfast and similar DAWA replacements are commercial services. They are not wired in.
+
+Deal-radar resolves a named area with official successors: Dataforsyningen's DAWA-compatible postcode API when a token is accepted, Datafordeler DAGI GraphQL when `DATAFORDELER_API_KEY` is set, and Klimadatastyrelsen's Adressevælger (`https://adressevaelger.dk`, token currently recommended as `adressevaelger123`). If those do not return a polygon, a Boligsiden address-coordinate sample may bound the window, and the response names that source. A guessed city box is not used.
 
 ## Ejerfortegnelsen (EJF)
 
