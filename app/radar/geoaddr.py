@@ -33,7 +33,12 @@ ADRESSEVAELGER_URL = "https://adressevaelger.dk"
 # Klimadatastyrelsen currently recommends this placeholder token. It is not a secret.
 DEFAULT_ADRESSEVAELGER_TOKEN = "adressevaelger123"
 DAGI_GRAPHQL = "https://graphql.datafordeler.dk/DAGI/v2"
-DAR_GRAPHQL = "https://graphql.datafordeler.dk/DAR/v1"
+DAR_GRAPHQL = "https://graphql.datafordeler.dk/DAR/v3"
+DAR_GRAPHQL_FALLBACKS = (
+    "https://graphql.datafordeler.dk/DAR/v3",
+    "https://graphql.datafordeler.dk/DAR/v2",
+    "https://graphql.datafordeler.dk/DAR/v1",
+)
 USER_AGENT = "tinglysning-api/1.3 (deal-radar area lookup)"
 
 _SECRET = re.compile(r"(apikey|apiKey|token|password|username)=([^&]+)", re.IGNORECASE)
@@ -129,54 +134,99 @@ class GeoAddressClient:
     def street(self, street: str, postcode: str | None = None) -> GeoHit | None:
         return self._adressevaelger_area(street, _now(), postcode=postcode, street=True)
 
-    def reverse_parcel(self, lon: float, lat: float, *, metres: float = 40) -> AddressHit | None:
-        """Find one DAR address point near a parcel centroid. Needs a Datafordeler key."""
+    def reverse_parcel(self, lon: float, lat: float, *, metres: float = 80, geometry: dict[str, Any] | None = None) -> AddressHit | None:
+        """Find one DAR husnummer on a parcel. Needs a Datafordeler key.
+
+        DAR GraphQL v3 is the current official endpoint. An address-point id is
+        not a husnummer id, so the point is joined through DAR_Husnummer.adgangspunkt
+        and the official adgangsadressebetegnelse is read from that husnummer.
+        """
         if not self.datafordeler_key:
             return None
-        from app.opportunity.geo import forward, point_buffer_bbox
-
-        west, south, east, north = point_buffer_bbox(lon, lat, metres)
-        sw = forward(west, south)
-        ne = forward(east, north)
-        minx, miny, maxx, maxy = min(sw[0], ne[0]), min(sw[1], ne[1]), max(sw[0], ne[0]), max(sw[1], ne[1])
-        wkt = (
-            f"POLYGON(({minx} {miny},{maxx} {miny},{maxx} {maxy},{minx} {maxy},{minx} {miny}))"
-        )
-        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-        query = """
-        query($wkt: String!, $when: DafDateTime!) {
+        wkt = _geometry_wkt(geometry) or _buffer_wkt(lon, lat, metres)
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        point_query = f"""
+        query {{
           DAR_Adressepunkt(
-            first: 8
-            virkningstid: $when
-            registreringstid: $when
-            where: { position: { within: { wkt: $wkt, crs: 25832 } } }
-          ) {
-            nodes { id_lokalId position { wkt crs } }
-          }
-        }
+            first: 12
+            virkningstid: "{now}"
+            registreringstid: "{now}"
+            where: {{ position: {{ within: {{ wkt: "{wkt}", crs: 25832 }} }} }}
+          ) {{
+            nodes {{ id_lokalId position {{ wkt crs }} }}
+          }}
+        }}
         """
-        payload = self._graphql(self.dar_url, query, {"wkt": wkt, "when": now})
+        payload = self._dar_graphql(point_query)
         nodes = _nodes(payload, "DAR_Adressepunkt")
+        if not nodes and geometry is not None:
+            payload = self._dar_graphql(point_query.replace(wkt, _buffer_wkt(lon, lat, metres)))
+            nodes = _nodes(payload, "DAR_Adressepunkt")
         retrieved = _now()
         best: AddressHit | None = None
         best_dist = None
         for node in nodes:
             point_id = str(node.get("id_lokalId") or "")
             coords = _wkt_point((node.get("position") or {}).get("wkt"))
-            if not point_id or coords is None:
+            if not point_id:
                 continue
-            hit_lon, hit_lat = inverse(coords[0], coords[1]) if abs(coords[0]) > 180 else (coords[0], coords[1])
+            hit_lon, hit_lat = (lon, lat)
+            if coords is not None:
+                hit_lon, hit_lat = inverse(coords[0], coords[1]) if abs(coords[0]) > 180 else (coords[0], coords[1])
             dist = (hit_lon - lon) ** 2 + (hit_lat - lat) ** 2
-            address = self.husnummer(point_id)
+            address = self._husnummer_for_point(point_id, now) or self.husnummer(point_id)
             if address is None:
                 continue
             address.lon = hit_lon
             address.lat = hit_lat
             address.retrieved_at = retrieved
+            address.source = "Datafordeler DAR GraphQL"
             if best is None or dist < (best_dist or dist):
                 best = address
                 best_dist = dist
         return best
+
+    def _husnummer_for_point(self, point_id: str, when: str) -> AddressHit | None:
+        query = f"""
+        query {{
+          DAR_Husnummer(
+            first: 3
+            virkningstid: "{when}"
+            registreringstid: "{when}"
+            where: {{ adgangspunkt: {{ eq: "{point_id}" }} }}
+          ) {{
+            nodes {{ id_lokalId adgangsadressebetegnelse status }}
+          }}
+        }}
+        """
+        nodes = _nodes(self._dar_graphql(query), "DAR_Husnummer")
+        for node in nodes:
+            address = str(node.get("adgangsadressebetegnelse") or "").strip()
+            if address:
+                return AddressHit(
+                    address=address,
+                    husnummer_id=str(node.get("id_lokalId") or ""),
+                    source="Datafordeler DAR GraphQL",
+                    retrieved_at=_now(),
+                )
+        return None
+
+    def _dar_graphql(self, query: str) -> dict[str, Any] | None:
+        urls = []
+        for url in (self.dar_url, *DAR_GRAPHQL_FALLBACKS):
+            if url not in urls:
+                urls.append(url)
+        last = None
+        for url in urls:
+            payload = self._graphql(url, query, {})
+            last = payload
+            if _nodes(payload, "DAR_Adressepunkt") or _nodes(payload, "DAR_Husnummer"):
+                self.dar_url = url
+                return payload
+            if isinstance(payload, dict) and payload.get("data") and not payload.get("errors"):
+                self.dar_url = url
+                return payload
+        return last
 
     def husnummer(self, husnummer_id: str) -> AddressHit | None:
         payload = self._get_json(
@@ -382,7 +432,7 @@ class GeoAddressClient:
             response = self._http.post(
                 url,
                 params={"apikey": self.datafordeler_key},
-                json={"query": query, "variables": variables},
+                json={"query": query, **({"variables": variables} if variables else {})},
                 headers={"User-Agent": self.user_agent, "Accept": "application/json", "Content-Type": "application/json"},
                 timeout=self.timeout,
             )
@@ -493,6 +543,38 @@ def _wkt_bbox(wkt: Any) -> tuple[float, float, float, float] | None:
     lons = [lon for lon, _lat in corners]
     lats = [lat for _lon, lat in corners]
     return min(lons), min(lats), max(lons), max(lats)
+
+
+def _buffer_wkt(lon: float, lat: float, metres: float) -> str:
+    from app.opportunity.geo import forward, point_buffer_bbox
+
+    west, south, east, north = point_buffer_bbox(lon, lat, metres)
+    sw = forward(west, south)
+    ne = forward(east, north)
+    minx, miny, maxx, maxy = min(sw[0], ne[0]), min(sw[1], ne[1]), max(sw[0], ne[0]), max(sw[1], ne[1])
+    return f"POLYGON(({minx} {miny},{maxx} {miny},{maxx} {maxy},{minx} {maxy},{minx} {miny}))"
+
+
+def _geometry_wkt(geometry: dict[str, Any] | None) -> str | None:
+    from app.opportunity.geo import polygons_from_geojson
+
+    polygons = polygons_from_geojson(geometry)
+    if not polygons:
+        return None
+    parts = []
+    for rings in polygons:
+        ring_txt = []
+        for ring in rings:
+            if len(ring) < 4:
+                continue
+            ring_txt.append("(" + ",".join(f"{x} {y}" for x, y in ring) + ")")
+        if ring_txt:
+            parts.append("(" + ",".join(ring_txt) + ")")
+    if not parts:
+        return None
+    if len(parts) == 1:
+        return "POLYGON" + parts[0]
+    return "MULTIPOLYGON(" + ",".join(parts) + ")"
 
 
 def _wkt_point(wkt: Any) -> tuple[float, float] | None:

@@ -35,7 +35,7 @@ DISCLAIMER = (
 TINGBOG_SOURCE = "tinglysning.dk Tingbog"
 TINGBOG_URL = "https://www.tinglysning.dk"
 BOLIGSIDEN_URL = "https://api.boligsiden.dk"
-DISCOVERY_LIMIT = 80
+DISCOVERY_LIMIT = 250
 ENRICH_WORKERS = 4
 COMP_SAMPLE = 5
 
@@ -106,7 +106,7 @@ class RadarService:
                 east=area.bbox["east"],
                 north=area.bbox["north"],
                 limit=DISCOVERY_LIMIT,
-                opportunity="all",
+                opportunity=_discovery_opportunity(strategy),
                 include_geometry=True,
             )
         except (UpstreamError, TinglysningError) as exc:
@@ -140,6 +140,7 @@ class RadarService:
         )
         properties = list(discovery.properties) if discovery is not None else []
         ranked_stage1 = sorted(properties, key=_stage1_key, reverse=True)
+        ranked_stage1 = _prefer_strategy(ranked_stage1, strategy)
         shortlist = ranked_stage1[: max(enrich_top, limit)]
         enrich_ids = {item.id for item in shortlist[:enrich_top]}
         postal = _postal_from_area(area, q)
@@ -203,7 +204,11 @@ class RadarService:
         address_source = None
         geo_hit = None
         if prop.centroid and len(prop.centroid) == 2:
-            geo_hit = self.geo.reverse_parcel(float(prop.centroid[0]), float(prop.centroid[1]))
+            geo_hit = self.geo.reverse_parcel(
+                float(prop.centroid[0]),
+                float(prop.centroid[1]),
+                geometry=prop.geometry if isinstance(getattr(prop, "geometry", None), dict) else None,
+            )
             if geo_hit is not None:
                 address = geo_hit.address
                 address_source = geo_hit.source
@@ -223,10 +228,16 @@ class RadarService:
             "neighbourhood_sample": 0,
         }
         if not address:
-            result["address_reason"] = (
-                "No official address was joined to the parcel. "
-                "DAR reverse lookup needs DATAFORDELER_API_KEY, and Boligsiden had no nearby address in the sample."
-            )
+            if self.geo.datafordeler_key:
+                result["address_reason"] = (
+                    "No official address was joined to the parcel. "
+                    "DAR GraphQL reverse lookup and the Boligsiden coordinate sample did not return an address for this parcel."
+                )
+            else:
+                result["address_reason"] = (
+                    "No official address was joined to the parcel. "
+                    "DAR reverse lookup needs DATAFORDELER_API_KEY, and Boligsiden had no nearby address in the sample."
+                )
             return result
         ting = None
         try:
@@ -280,6 +291,33 @@ class RadarService:
         return result
 
 
+def _discovery_opportunity(strategy: str) -> str:
+    if strategy == "building_rights":
+        return "building_rights"
+    if strategy == "subdivision":
+        return "subdivision"
+    return "all"
+
+
+def _prefer_strategy(properties: list[Any], strategy: str) -> list[Any]:
+    if strategy == "building_rights":
+        matched = [item for item in properties if item.building_rights.potential is True]
+        return matched or properties
+    if strategy == "subdivision":
+        matched = [item for item in properties if item.subdivision.potential is True]
+        return matched or properties
+    scored = [item for item in properties if _has_observed_signal(item)]
+    rest = [item for item in properties if not _has_observed_signal(item)]
+    return scored + rest
+
+
+def _has_observed_signal(prop: Any) -> bool:
+    if prop.building_rights.potential is True or prop.subdivision.potential is True:
+        return True
+    floor = prop.existing_floor_area_m2
+    return bool(floor and not floor.missing and floor.value is not None)
+
+
 def _stage1_key(prop: Any) -> tuple:
     residual = None
     results = prop.building_rights.results if prop.building_rights else {}
@@ -288,8 +326,10 @@ def _stage1_key(prop: Any) -> tuple:
         residual = residual_value.value
     rights = 1 if prop.building_rights.potential is True else 0
     split = 1 if prop.subdivision.potential is True else 0
+    observed = 1 if _has_observed_signal(prop) else 0
+    floor = prop.existing_floor_area_m2.value if prop.existing_floor_area_m2 and not prop.existing_floor_area_m2.missing else 0
     plot = prop.plot_area_m2.value if prop.plot_area_m2 and not prop.plot_area_m2.missing else 0
-    return (rights, split, float(residual or 0), float(plot or 0))
+    return (observed, rights, split, float(residual or 0), float(floor or 0), float(plot or 0))
 
 
 def _deal_from_property(prop: Any, extra: dict[str, Any], retrieved: str, *, include_geometry: bool) -> RadarDeal:
@@ -427,7 +467,7 @@ def _boligsiden_near(client: Any, prop: Any, postal: str | None) -> str | None:
         if best is None or dist < best_dist:
             best = row
             best_dist = dist
-    if best is None or best_dist is None or best_dist > 0.0004:
+    if best is None or best_dist is None or best_dist > 0.0008:
         return None
     road = best.get("roadName")
     house = best.get("houseNumber")
@@ -522,7 +562,7 @@ def _enrichment_sources(enriched: dict[str, dict[str, Any]], retrieved: str, cad
         rows.append(SourceStatus(id="cvr", status="ok", retrieved_at=retrieved, detail="CVR was queried only for company owners."))
     else:
         rows.append(SourceStatus(id="cvr", status="not_applicable", retrieved_at=retrieved, detail="No company owner in the public tingbog, so CVR was not queried."))
-        rows.append(SourceStatus(id="social_media", status="not_collected", retrieved_at=None, detail="Social-media profiles are not collected."))
+    rows.append(SourceStatus(id="social_media", status="not_collected", retrieved_at=None, detail="Social-media profiles are not collected."))
     if not cadastre_configured:
         rows.append(SourceStatus(id="deal_discovery", status="credentials_required", detail="Matriklen and BBR require DATAFORDELER_API_KEY. Plan areas can still be returned, but property deals are not invented."))
     return rows

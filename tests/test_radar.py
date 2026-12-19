@@ -2,7 +2,10 @@
 
 from pathlib import Path
 
+import httpx
 from fastapi.testclient import TestClient
+
+from app.radar.geoaddr import GeoAddressClient
 
 from app.cache import TTLCache
 from app.errors import NotFoundError
@@ -129,6 +132,8 @@ class FakeGeo:
         self.reverse = reverse
         self.cvr_names = []
         self.closed = False
+        self.datafordeler_key = None
+        self.reverse_calls = []
 
     def postcode(self, nr):
         return self.hit
@@ -139,7 +144,9 @@ class FakeGeo:
     def street(self, street, postcode=None):
         return self.hit
 
-    def reverse_parcel(self, lon, lat, metres=40):
+    def reverse_parcel(self, lon, lat, metres=80, geometry=None):
+        self.reverse_calls = getattr(self, "reverse_calls", [])
+        self.reverse_calls.append({"lon": lon, "lat": lat, "geometry": geometry})
         return self.reverse
 
     def close(self):
@@ -452,6 +459,110 @@ def test_postcode_plus_city_resolves_as_postcode_not_as_a_street():
     area = resolver.resolve(q="2960 Rungsted Kyst", west=None, south=None, east=None, north=None)
     assert area.kind == "postcode"
     assert area.label == "2960 Rungsted Kyst"
+
+
+def test_coastal_postcode_clips_around_land_addresses_not_the_sea_midpoint():
+    geo = FakeGeo(hit=GeoHit(
+        label="2960 Rungsted Kyst",
+        west=12.48,
+        south=55.84,
+        east=12.64,
+        north=55.94,
+        source="Datafordeler DAGI GraphQL, DAGI_Postnummerinddeling",
+        source_url="https://graphql.datafordeler.dk/DAGI/v2",
+        retrieved_at=WHEN,
+        kind="postcode",
+    ))
+    bolig = FakeBoligsiden(rows=[
+        {"coordinates": {"lat": 55.882, "lon": 12.528, "type": "EPSG4326"}, "cityName": "Rungsted Kyst", "zipCode": 2960},
+        {"coordinates": {"lat": 55.886, "lon": 12.534, "type": "EPSG4326"}, "cityName": "Rungsted Kyst", "zipCode": 2960},
+        {"coordinates": {"lat": 55.890, "lon": 12.531, "type": "EPSG4326"}, "cityName": "Rungsted Kyst", "zipCode": 2960},
+    ])
+    resolver = AreaResolver(geo, bolig, max_area_m2=4_000_000)
+    area = resolver.resolve(q="2960", west=None, south=None, east=None, north=None)
+    assert area.clipped is True
+    assert area.area_m2 <= 4_000_000
+    mid_lon = (area.bbox["west"] + area.bbox["east"]) / 2
+    mid_lat = (area.bbox["south"] + area.bbox["north"]) / 2
+    sea_lon = (12.48 + 12.64) / 2
+    assert abs(mid_lon - 12.531) < 0.01
+    assert abs(mid_lat - 55.886) < 0.01
+    assert abs(mid_lon - sea_lon) > 0.02
+    assert area.bbox["east"] < 12.56
+
+
+def test_shortlist_prefers_parcels_with_observed_building_rights():
+    edge = _property(rights=None, split=None, residual=None, floor=None, matrikel="7000a")
+    strong = _property(rights=True, split=False, residual=220, floor=180, matrikel="10a")
+    service = _service(properties=[edge, strong])
+    result = service.scan(west=12.50, south=55.80, east=12.51, north=55.81, strategy="all", limit=1, enrich_top=1)
+    assert result.deals
+    assert result.deals[0].matrikelnummer.value == "10a"
+    assert result.deals[0].deal_score.value is not None
+    assert result.deals[0].dossier_query
+    service.close()
+
+    rights = _service(properties=[edge, strong])
+    rights_scan = rights.scan(west=12.50, south=55.80, east=12.51, north=55.81, strategy="building_rights", limit=5, enrich_top=1)
+    assert rights_scan.deals
+    assert rights_scan.enriched >= 1
+    assert rights_scan.deals[0].address.value
+    rights.close()
+
+
+def test_bbox_scan_joins_address_from_dar_reverse_when_key_is_configured():
+    geo = FakeGeo(
+        hit=None,
+        reverse=AddressHit(address="Østre Pennehavevej 21, 2960 Rungsted Kyst", lon=12.505, lat=55.805, source="Datafordeler DAR GraphQL"),
+    )
+    geo.datafordeler_key = "test-key"
+    service = _service(properties=[_property()], geo=geo)
+    result = service.scan(west=12.50, south=55.80, east=12.51, north=55.81, enrich_top=1, limit=5)
+    assert geo.reverse_calls
+    assert result.deals[0].address.value == "Østre Pennehavevej 21, 2960 Rungsted Kyst"
+    assert result.deals[0].dossier_query == "Østre Pennehavevej 21, 2960 Rungsted Kyst"
+    assert result.deals[0].deal_score.value is not None
+    assert any(item.id == "tingbog" and item.status == "ok" for item in result.sources)
+    assert any(item.id == "boligsiden" and item.status == "ok" for item in result.sources)
+    service.close()
+
+
+def test_dar_reverse_lookup_joins_husnummer_address_not_the_address_point_id():
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        body = request.read().decode()
+        if "DAR_Adressepunkt" in body:
+            return httpx.Response(200, json={
+                "data": {"DAR_Adressepunkt": {"nodes": [{
+                    "id_lokalId": "point-1",
+                    "position": {"wkt": "POINT (12.505 55.805)", "crs": 4326},
+                }]}}
+            })
+        if "DAR_Husnummer" in body:
+            assert "point-1" in body
+            assert "adgangspunkt" in body
+            return httpx.Response(200, json={
+                "data": {"DAR_Husnummer": {"nodes": [{
+                    "id_lokalId": "hus-1",
+                    "adgangsadressebetegnelse": "Østre Pennehavevej 21, 2960 Rungsted Kyst",
+                    "status": "3",
+                }]}}
+            })
+        return httpx.Response(404, json={"detail": "unexpected"})
+
+    client = GeoAddressClient(
+        datafordeler_key="test-key",
+        http=httpx.Client(transport=httpx.MockTransport(handler)),
+        cache=TTLCache(0),
+    )
+    hit = client.reverse_parcel(12.505, 55.805)
+    assert hit is not None
+    assert hit.address == "Østre Pennehavevej 21, 2960 Rungsted Kyst"
+    assert hit.husnummer_id == "hus-1"
+    assert any("/DAR/v3" in url for url in calls)
+    client.close()
 
 
 def test_unknown_area_is_404():

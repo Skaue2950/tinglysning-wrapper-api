@@ -61,6 +61,8 @@ class AreaResolver:
         if not text:
             raise InvalidRequest("Supply q as a Danish postcode, place or street, or supply west, south, east and north.")
         hit, alternatives = self._lookup(text)
+        if hit is not None:
+            hit = self._with_land_points(hit, text)
         if hit is None:
             raise NotFoundError(
                 f"Området {text!r} kunne ikke omsættes til et kortudsnit. "
@@ -69,14 +71,14 @@ class AreaResolver:
                 "Dataforsyningen og DAGI kræver DATAFORDELER_API_KEY eller DATAFORSYNINGEN_TOKEN, "
                 "når Adressevælger ikke finder stedet."
             )
-        west, south, east, north, clipped, original = self._bound(hit.west, hit.south, hit.east, hit.north)
+        west, south, east, north, clipped, original = self._bound(hit)
         self._validate(west, south, east, north)
         area = bbox_area_m2(west, south, east, north)
         note = hit.note
         if clipped:
             clip_note = (
                 f"Det navngivne område er cirka {original:.0f} m², over grænsen på {self.max_area_m2:.0f} m². "
-                "Scanningen bruger et afgrænset udsnit omkring områdets centrum."
+                "Scanningen bruger et afgrænset udsnit omkring bebygget land i området, ikke polygonens ydre midtpunkt."
             )
             note = " ".join(part for part in (note, clip_note) if part)
         return AreaResolution(
@@ -181,14 +183,28 @@ class AreaResolver:
             points=points,
         )
 
-    def _bound(self, west: float, south: float, east: float, north: float) -> tuple[float, float, float, float, bool, float]:
+    def _with_land_points(self, hit: GeoHit, text: str) -> GeoHit:
+        if hit.points:
+            return hit
+        postal = None
+        match = _POSTCODE.search(text) or _POSTCODE.search(hit.label or "")
+        if match:
+            postal = match.group(1)
+        sample = self._boligsiden_postcode(postal) if postal else self._boligsiden_city(text)
+        if sample and sample.points:
+            hit.points = list(sample.points)
+            note = "Land centre uses Boligsiden address coordinates in the named area."
+            hit.note = " ".join(part for part in (hit.note, note) if part)
+        return hit
+
+    def _bound(self, hit: GeoHit) -> tuple[float, float, float, float, bool, float]:
+        west, south, east, north = hit.west, hit.south, hit.east, hit.north
         if not (west < east and south < north):
             raise InvalidRequest("The resolved area did not produce a usable bounding box.")
         original = bbox_area_m2(west, south, east, north)
         if original <= self.max_area_m2:
             return west, south, east, north, False, original
-        lon = (west + east) / 2
-        lat = (south + north) / 2
+        lon, lat = _land_center(hit)
         # Square window whose projected area stays under the cap.
         side = math.sqrt(self.max_area_m2) * 0.92
         clipped = point_buffer_bbox(lon, lat, side / 2)
@@ -204,6 +220,18 @@ class AreaResolver:
             raise InvalidRequest(
                 f"The bounding box is about {area:.0f} m². The maximum for one search is {self.max_area_m2:.0f} m²."
             )
+
+
+def _land_center(hit: GeoHit) -> tuple[float, float]:
+    points = [(lon, lat) for lon, lat in hit.points if lon is not None and lat is not None]
+    if points:
+        lons = sorted(lon for lon, _lat in points)
+        lats = sorted(lat for _lon, lat in points)
+        mid = len(points) // 2
+        if len(points) % 2:
+            return lons[mid], lats[mid]
+        return (lons[mid - 1] + lons[mid]) / 2, (lats[mid - 1] + lats[mid]) / 2
+    return (hit.west + hit.east) / 2, (hit.south + hit.north) / 2
 
 
 def _looks_like_street(text: str) -> bool:
