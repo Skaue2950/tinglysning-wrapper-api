@@ -8,6 +8,8 @@ Interactive OpenAPI docs: [`/docs`](http://127.0.0.1:8000/docs). A Danish test p
 
 `GET /api/opportunities/search` is a separate geographic search. It asks Plandata for adopted plan frames, local-plan subareas and the zone map inside a bounding box. Matriklen and BBR are called only when `DATAFORDELER_API_KEY` is set. Scores are estimates. The source notes are in [docs/source-investigation.md](docs/source-investigation.md).
 
+`GET /api/radar/scan` is Deal-radar. It turns a Danish postcode, place or street, or an explicit WGS84 window, into a bounded scan, reuses the opportunity search, enriches the top shortlist from Boligsiden and Tingbogen, and ranks a transparent Deal Score. The Danish page at `/` has a Deal-radar tab for the same scan.
+
 ## What you get
 
 A property response contains:
@@ -88,7 +90,10 @@ Nothing is required. All of these are optional:
 | `OPPORTUNITY_TIMEOUT` | `30` | Seconds for one Plandata, Datafordeler or commercial call |
 | `OPPORTUNITY_CACHE_TTL` | same as `TINGLYSNING_CACHE_TTL` | In-memory cache of one search response, in seconds. `0` disables it |
 | `OPPORTUNITY_MAX_AREA_M2` | `4000000` | Largest window, in square metres |
-| `DATAFORDELER_API_KEY` | unset | Matriklen and BBR. Unset means those sources are not called |
+| `DATAFORDELER_API_KEY` | unset | Matriklen, BBR, DAGI and DAR. Unset means those sources are not called |
+| `DATAFORSYNINGEN_TOKEN` | unset | Optional token for Dataforsyningen's DAWA-compatible postcode API |
+| `ADRESSEVAELGER_TOKEN` | `adressevaelger123` | Placeholder token currently recommended by Klimadatastyrelsen for Adressevælger |
+| `RADAR_CACHE_TTL` | same as `OPPORTUNITY_CACHE_TTL` | In-memory cache of one Deal-radar response |
 | `DATAFORDELER_MAT_WFS_URL` | Matriklen2 WFS URL in the investigation note | Override if Datafordeler changes the path |
 | `DATAFORDELER_MAT_TYPENAME` | `mat:Jordstykke_Gaeldende` | Matrikel layer |
 | `DATAFORDELER_BBR_WFS_URL` | BBR entity WFS URL in the investigation note | Override if Datafordeler changes the path |
@@ -339,13 +344,37 @@ curl -sS --get http://127.0.0.1:8000/api/dossier \
 
 The test page calls the same route from the Ejendomsdossier choice.
 
+### `GET /api/radar/scan`
+
+Deal-radar: find and rank the strongest property opportunities in one Danish area.
+
+Supply `q` as a postcode, place or street (`2960`, `Rungsted Kyst`, `Østre Pennehavevej`), or supply `west`, `south`, `east` and `north` as WGS84 degrees. The window must sit inside Denmark and stay at most 4 km². A named area larger than that is clipped to a bounded window around its official centre, and the response says so.
+
+DAWA closed on 1 October 2026. Area lookup therefore uses Dataforsyningen when a token works, Datafordeler DAGI when `DATAFORDELER_API_KEY` is set, Klimadatastyrelsen's Adressevælger, and otherwise a Boligsiden address-coordinate sample. A missing official polygon is not replaced with a guessed city box.
+
+Stage 1 reuses `/api/opportunities/search`. Stage 2 enriches `enrich_top` shortlisted parcels (default 8, max 15) from Boligsiden and the public tingbog, with bounded concurrency and the existing TTL caches. CVR is queried only when the tingbog owner is a company. Private owners are not searched. Social-media profiles are not collected.
+
+`strategy` is `all`, `building_rights`, `subdivision`, `low_debt`, `long_tenure` or `company_owned`. `limit` is 1–50. Each deal has a Deal Score 0–100, Danish tags, source, retrieval time and confidence. A missing BBR area, plan percentage, sale or key leaves that signal null and the score is computed from the signals that remain. Completeness is reported.
+
+Without `DATAFORDELER_API_KEY`, Matriklen and BBR stay `credentials_required`. The scan does not invent parcels or floor areas.
+
+```bash
+curl -sS --get http://127.0.0.1:8000/api/radar/scan \
+  --data-urlencode 'q=2960' \
+  --data-urlencode 'strategy=building_rights' \
+  --data-urlencode 'limit=10' \
+  --data-urlencode 'enrich_top=5'
+```
+
+The Deal-radar tab on the test page calls the same route and can open `/api/dossier` for a ranked address.
+
 ## Errors
 
 | HTTP | `code` | When |
 | --- | --- | --- |
-| 404 | `not_found` | No address suggestion, or the register has no row. For `/api/sales`, Boligsiden has no matching address |
+| 404 | `not_found` | No address suggestion, or the register has no row. For `/api/sales`, Boligsiden has no matching address. For `/api/radar/scan`, the area name could not be resolved |
 | 409 | `ambiguous_address` | Lookup of a street with no house number, or `/api/sales` matched more than one property. `candidates` is included |
-| 422 | `invalid_request` | Opportunity window is outside Denmark, reversed, or larger than the area cap. A missing `q` or a bad UUID is also 422 |
+| 422 | `invalid_request` | Opportunity or radar window is outside Denmark, reversed, or larger than the area cap. A missing `q` or a bad UUID is also 422 |
 | 429 | `rate_limited` | tinglysning.dk returned `statuskode` 7, or Boligsiden returned HTTP 429 |
 | 502 | `upstream_error` | Non-JSON body, connection failure, upstream HTTP error, or a tinglysning.dk or Plandata timeout |
 | 504 | `upstream_timeout` | A Boligsiden call exceeded the client timeout |
@@ -371,6 +400,8 @@ OPPORTUNITY_LIVE=1 pytest tests/test_opportunity_live.py
 ```
 
 `tests/test_opportunity.py` uses the recorded Plandata attributes in `tests/fixtures/plandata_ramme.json` and square geometries written in the test. Those squares are not the published plan shapes. The search does not read that fixture at runtime.
+
+`tests/test_radar.py` covers Deal Score arithmetic, area resolution, missing-key degradation, company-only CVR, the scan endpoint and the Danish Deal-radar tab.
 
 ## Polite use
 

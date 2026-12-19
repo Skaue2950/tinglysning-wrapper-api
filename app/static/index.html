@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#1d4534">
-  <meta name="description" content="Prøv opslag i Tingbogen, Andelsboligbogen og ejendomsdossieret.">
+  <meta name="description" content="Prøv opslag i Tingbogen, Andelsboligbogen og ejendomsdossieret, eller scan et område med Deal-radar.">
   <title>Tinglysning — prøv opslag</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231d4534'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='Georgia,serif' font-size='16' fill='white'%3ET%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/app.css?v=2">
+  <link rel="stylesheet" href="/static/app.css?v=5">
 </head>
 <body>
   <a class="skip" href="#address">Spring til søgning</a>
@@ -25,15 +25,20 @@
 
     <main>
       <div class="intro">
-        <h1>Slå en adresse op</h1>
-        <p class="lede">Søg i Tingbogen eller Andelsboligbogen, eller hent et ejendomsdossier der samler tingbog, salg, plan og matrikel for én adresse. Skriver du kun et gadenavn, viser vi de matchende adresser.</p>
+        <h1>Find ejendomme og deals</h1>
+        <p class="lede">Slå én adresse op, eller brug Deal-radar til at scanne et postnummer, et stednavn eller et kortudsnit og rangere de stærkeste emner.</p>
+      </div>
+
+      <div class="view-switch" role="tablist" aria-label="Vælg visning">
+        <button type="button" class="view-tab is-active" id="tab-lookup" role="tab" aria-selected="true" aria-controls="lookup-view">Adresseopslag</button>
+        <button type="button" class="view-tab" id="tab-radar" role="tab" aria-selected="false" aria-controls="radar-view">Deal-radar</button>
       </div>
 
       <noscript class="noscript">
         <p>Siden kræver JavaScript for at kalde API'et.</p>
       </noscript>
 
-      <section class="panel" aria-labelledby="search-heading">
+      <section class="panel" id="lookup-view" aria-labelledby="search-heading">
         <h2 id="search-heading" class="sr-only">Søgning</h2>
         <form id="lookup-form">
           <fieldset class="segment">
@@ -86,15 +91,78 @@
         </div>
       </section>
 
+      <section class="panel radar-panel" id="radar-view" hidden aria-labelledby="radar-heading">
+        <div class="radar-hero">
+          <p class="radar-kicker">Deal-radar</p>
+          <h2 id="radar-heading">Find og ranger top-emner i et område</h2>
+          <p class="lede">Skriv et postnummer, et stednavn eller en vej. Vi omsætter det til et sikkert kortudsnit, henter offentlige registre og rangerer emnerne med en gennemsigtig Deal Score.</p>
+        </div>
+        <form id="radar-form">
+          <label class="field-label" for="radar-q">Område</label>
+          <div class="search-row">
+            <input id="radar-q" name="q" class="address" type="search" maxlength="300" spellcheck="false" autocapitalize="off" autocomplete="off" enterkeyhint="search" placeholder="F.eks. 2960 Rungsted Kyst">
+            <button class="submit" type="submit">Scan område</button>
+          </div>
+
+          <details class="bbox-fields">
+            <summary>Eller angiv et WGS84-kortudsnit</summary>
+            <div class="bbox-grid">
+              <label>West <input id="radar-west" name="west" type="number" step="0.00001" placeholder="12.52"></label>
+              <label>South <input id="radar-south" name="south" type="number" step="0.00001" placeholder="55.88"></label>
+              <label>East <input id="radar-east" name="east" type="number" step="0.00001" placeholder="12.54"></label>
+              <label>North <input id="radar-north" name="north" type="number" step="0.00001" placeholder="55.90"></label>
+            </div>
+          </details>
+
+          <div class="radar-controls">
+            <label>
+              <span class="field-label">Strategi</span>
+              <select id="radar-strategy" name="strategy" class="filter">
+                <option value="all">Alle emner</option>
+                <option value="building_rights">Uudnyttet byggeret</option>
+                <option value="subdivision">Udstykning</option>
+                <option value="low_debt">Lav tinglyst gæld</option>
+                <option value="long_tenure">Lang ejertid</option>
+                <option value="company_owned">Selskabsejet</option>
+              </select>
+            </label>
+            <label>
+              <span class="field-label">Antal</span>
+              <input id="radar-limit" name="limit" class="filter" type="number" min="1" max="50" value="12">
+            </label>
+            <label>
+              <span class="field-label">Berig top</span>
+              <input id="radar-enrich" name="enrich_top" class="filter" type="number" min="0" max="15" value="8">
+            </label>
+          </div>
+          <p class="hint">Udsnittet holdes inden for Danmark og højst 4 km². Uden DATAFORDELER_API_KEY vises det tydeligt, at Matriklen og BBR ikke kan kaldes. Der opfindes ingen ejendomme.</p>
+        </form>
+        <p class="examples-label" id="radar-examples-label">Eksempler</p>
+        <div id="radar-examples" role="group" aria-labelledby="radar-examples-label">
+          <button type="button" class="example" data-radar-q="2960">
+            <span class="example-kicker">Postnummer</span>
+            <span class="example-address">2960</span>
+          </button>
+          <button type="button" class="example" data-radar-q="Rungsted Kyst">
+            <span class="example-kicker">Stednavn</span>
+            <span class="example-address">Rungsted Kyst</span>
+          </button>
+          <button type="button" class="example" data-radar-q="Østre Pennehavevej">
+            <span class="example-kicker">Vejnavn</span>
+            <span class="example-address">Østre Pennehavevej</span>
+          </button>
+        </div>
+      </section>
+
       <p id="status" class="sr-only" role="status"></p>
       <div id="results"></div>
     </main>
 
     <footer class="footer">
-      <p>Offentlige data fra tinglysning.dk, Boligsiden, Plandata og, for selskaber, CVR. Opslag på sociale medier indgår ikke.</p>
+      <p>Offentlige data fra tinglysning.dk, Boligsiden, Plandata, Adressevælger og, for selskaber, CVR. Opslag på sociale medier indgår ikke.</p>
       <p><a href="/docs">Åbn API-dokumentationen</a></p>
     </footer>
   </div>
-  <script src="/static/app.js?v=2" defer></script>
+  <script src="/static/app.js?v=5" defer></script>
 </body>
 </html>

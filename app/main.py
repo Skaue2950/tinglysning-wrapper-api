@@ -25,6 +25,8 @@ from app.errors import AmbiguousAddress, TinglysningError
 from app.models import LookupResponse, PropertyRecord, SalesResponse, SearchResponse, ShareLookupResponse, ShareRecord
 from app.opportunity.models import OpportunitySearchResponse, OpportunitySourcesResponse
 from app.opportunity.service import OpportunityService
+from app.radar.models import RadarScanResponse
+from app.radar.service import RadarService
 from app.sales import SalesService
 from app.service import LookupService
 
@@ -56,6 +58,11 @@ estimates. Missing register values stay null.
 ``GET /api/dossier`` reads those sources for one address and adds the public
 tingbog and Boligsiden sales. Company owners are looked up in the public CVR
 API. Private owners are not. Social-media profiles are not collected.
+
+``GET /api/radar/scan`` is Deal-radar. It resolves a Danish postcode, place
+or street, or an explicit WGS84 window, discovers parcels with the opportunity
+search, enriches the top shortlist from Boligsiden and Tingbogen, and ranks a
+transparent Deal Score. CVR is queried only for company owners.
 """
 
 
@@ -64,6 +71,7 @@ def create_app(
     sales: Any | None = None,
     opportunity: OpportunityService | None = None,
     dossier: DossierService | None = None,
+    radar: RadarService | None = None,
 ) -> FastAPI:
     owns_client = client is None
     owns_sales = sales is None
@@ -75,6 +83,8 @@ def create_app(
     opportunity = opportunity or OpportunityService.from_env()
     owns_dossier = dossier is None
     dossier = dossier or DossierService(service, sales_service, opportunity, CvrClient.from_env())
+    owns_radar = radar is None
+    radar = radar or RadarService.from_env(opportunity, service, sales_service)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -85,6 +95,8 @@ def create_app(
             app.state.opportunity.close()
         if app.state.owns_dossier:
             app.state.dossier.close()
+        if app.state.owns_radar:
+            app.state.radar.close()
         if app.state.owns_sales:
             app.state.sales_client.close()
 
@@ -98,11 +110,13 @@ def create_app(
     app.state.service = service
     app.state.opportunity = opportunity
     app.state.dossier = dossier
+    app.state.radar = radar
     app.state.sales_client = sales
     app.state.sales = sales_service
     app.state.owns_client = owns_client
     app.state.owns_opportunity = owns_opportunity
     app.state.owns_dossier = owns_dossier
+    app.state.owns_radar = owns_radar
     app.state.owns_sales = owns_sales
 
     @app.exception_handler(AmbiguousAddress)
@@ -276,6 +290,45 @@ def create_app(
         house number is 409. Scores are estimates.
         """
         return app.state.dossier.build(q, include_raw=raw)
+
+    @app.get("/api/radar/scan", response_model=RadarScanResponse, tags=["radar"])
+    def radar_scan(
+        q: str | None = Query(None, min_length=1, max_length=300, description="Danish postcode, place, city or street, such as 2960 or Rungsted Kyst."),
+        west: float | None = Query(None, description="Western longitude, WGS84. Required together with south, east and north when q is omitted."),
+        south: float | None = Query(None, description="Southern latitude, WGS84."),
+        east: float | None = Query(None, description="Eastern longitude, WGS84."),
+        north: float | None = Query(None, description="Northern latitude, WGS84."),
+        strategy: str = Query(
+            "all",
+            pattern="^(all|building_rights|subdivision|low_debt|long_tenure|company_owned)$",
+            description="Rank all deals, or keep only one observed strategy.",
+        ),
+        limit: int = Query(20, ge=1, le=50, description="Maximum ranked deals returned."),
+        enrich_top: int = Query(8, ge=0, le=15, description="How many shortlisted properties to enrich from Boligsiden and Tingbogen."),
+        include_geometry: bool = Query(False, description="Include parcel GeoJSON."),
+    ) -> RadarScanResponse:
+        """Scan a Danish area and rank property deals.
+
+        ``q`` is resolved through official Dataforsyningen, DAGI and
+        Adressevælger lookups into a window of at most 4 km² inside Denmark.
+        An explicit bounding box can be supplied instead. Stage 1 reuses the
+        federated opportunity search. Stage 2 enriches ``enrich_top``
+        shortlisted properties from Boligsiden and the public tingbog. CVR is
+        queried only when the tingbog owner is a company. Missing inputs stay
+        null. Without ``DATAFORDELER_API_KEY``, Matriklen and BBR are reported
+        as credentials_required and no parcels are invented.
+        """
+        return app.state.radar.scan(
+            q=q,
+            west=west,
+            south=south,
+            east=east,
+            north=north,
+            strategy=strategy,
+            limit=limit,
+            enrich_top=enrich_top,
+            include_geometry=include_geometry,
+        )
 
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
     return app
